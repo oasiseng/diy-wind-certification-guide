@@ -43,7 +43,7 @@ export function validateInput(input: CalculatorInput): ValidationError[] {
   }
 
   // Mean roof height: Part 1 C&C (Figure 30.3-1) is limited to h ≤ 60 ft.
-  // Buildings taller than 60 ft require Part 3 (Eq. 30.4-1) and a PE seal.
+  // Buildings taller than 60 ft require Part 2 (Section 30.4, Eq. 30.4-1) and a PE seal.
   if (
     input.meanRoofHeight == null ||
     !Number.isFinite(input.meanRoofHeight) ||
@@ -53,7 +53,7 @@ export function validateInput(input: CalculatorInput): ValidationError[] {
     errors.push({
       field: 'meanRoofHeight',
       message:
-        'Mean roof height must be between 5 and 60 feet. This calculator uses ASCE 7-22 Chapter 30 Part 1 (low-rise buildings, h ≤ 60 ft). Buildings taller than 60 ft require Part 3 methods and a PE seal.',
+        'Mean roof height must be between 5 and 60 feet. This calculator uses ASCE 7-22 Chapter 30 Part 1 (low-rise buildings, h ≤ 60 ft). Buildings taller than 60 ft require Part 2 methods (Section 30.4) and a PE seal.',
       value: input.meanRoofHeight,
     });
   }

@@ -32,7 +32,7 @@ export function generatePdfReport(report: ProjectReport): void {
       footerY
     );
     doc.text(
-      'For buildings \u2264 60 ft mean roof height. Buildings > 60 ft require PE seal.',
+      'For buildings up to 60 ft mean roof height. Buildings > 60 ft require PE seal.',
       margin,
       footerY + 10
     );
@@ -238,7 +238,8 @@ export function generatePdfReport(report: ProjectReport): void {
       r.effectiveWindArea.toFixed(1),
       `Zone ${o.zone}`,
       `+${r.designPressurePositive.toFixed(1)}`,
-      `-${r.designPressureNegative.toFixed(1)}`,
+      // stored as a negative number: print it once, with its own sign
+      r.designPressureNegative.toFixed(1),
       o.flApproval || '-',
       o.noaNumber || '-',
     ];
@@ -256,17 +257,18 @@ export function generatePdfReport(report: ProjectReport): void {
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(...colors.dark);
     doc.text('Roof C&C Pressures', margin, yPos);
-    yPos += 4;
+    // 13 pt down, so that the roof type line below is not printed over this heading
+    yPos += 13;
 
     doc.setFontSize(8);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(100, 100, 100);
     if (p.roof) {
-      doc.text(`Roof Type: ${p.roof.roofType}  |  Effective Area: ${p.roof.effectiveArea} sq ft`, margin, yPos);
+      doc.text(`Roof Type: ${p.roof.roofType}  |  Effective Area: ${p.roof.effectiveArea} sq ft` + (report.roofFigure ? `  |  ASCE 7-22 ${report.roofFigure.figure}` + (report.roofFigure.verified ? '' : ' (coefficients not verified)') : ''), margin, yPos);
     }
     yPos += 14;
 
-    const roofColW = [120, 120, 120];
+    const roofColW = [310, 110, 110];
     doc.setFontSize(8);
     drawTableRow([
       { text: 'Zone', width: roofColW[0] },
@@ -274,11 +276,15 @@ export function generatePdfReport(report: ProjectReport): void {
       { text: '-DP (psf)', width: roofColW[2] },
     ], false, true);
 
-    const zones = [
-      { label: 'Zone 1 (Interior)', data: report.roofResults.zone1 },
-      { label: 'Zone 2 (Eave/Ridge)', data: report.roofResults.zone2 },
-      { label: 'Zone 3 (Corner)', data: report.roofResults.zone3 },
-    ];
+    // Where each zone is depends on the roof type (ASCE 7-22 Figs. 30.3-2A to 2F): Zone 3 is the corners of a
+    // low-slope roof, the ridge ends of a gable roof up to 27 degrees, and the whole eave perimeter of a hip roof.
+    // The labels come from the calculator; a fixed "Interior / Eave-Ridge / Corner" label puts pressures in the wrong place.
+    const zoneLabels = report.roofFigure?.zoneLabels;
+    const zones = ([1, 2, 3] as const).map((n) => ({
+      label: `Zone ${n}` + (zoneLabels ? ` (${zoneLabels[n]})` : ''),
+      // A zone with no area on this roof (too narrow for it) has no entry: no pressure is printed for it.
+      data: report.roofResults![`zone${n}` as 'zone1' | 'zone2' | 'zone3'],
+    }));
 
     zones.forEach((z, idx) => {
       if (idx % 2 === 0) {
@@ -287,10 +293,11 @@ export function generatePdfReport(report: ProjectReport): void {
         roofColW.forEach((w) => { doc.rect(x, yPos - 9, w, 14, 'F'); x += w; });
       }
       doc.setTextColor(...colors.dark);
+      // Uplift is stored as a negative number: print it once, with its own sign.
       drawTableRow([
-        { text: z.label, width: roofColW[0] },
-        { text: `+${z.data.positive.toFixed(1)}`, width: roofColW[1] },
-        { text: `-${z.data.negative.toFixed(1)}`, width: roofColW[2] },
+        { text: z.data ? z.label : `${z.label}: not on this roof`, width: roofColW[0] },
+        { text: z.data ? `+${z.data.positive.toFixed(1)}` : 'n/a', width: roofColW[1] },
+        { text: z.data ? z.data.negative.toFixed(1) : 'n/a', width: roofColW[2] },
       ]);
     });
     yPos += 8;
@@ -336,7 +343,7 @@ export function generatePdfReport(report: ProjectReport): void {
   doc.setTextColor(80, 80, 80);
   const complianceLines = [
     'Design pressures calculated per ASCE 7-22 (Components & Cladding methodology), Chapter 30.',
-    'Applicable to enclosed and partially enclosed low-rise buildings with h \u2264 60 ft.',
+    'Applicable to enclosed and partially enclosed low-rise buildings with h <= 60 ft.',
     'For buildings over 60 ft mean roof height, calculations must be sealed by a licensed PE or Architect.',
     'Wind speed, exposure category, and topographic factors shall be verified by the designer of record.',
   ];

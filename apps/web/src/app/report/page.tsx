@@ -824,19 +824,27 @@ export default function ReportPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {[1, 2, 3].map((zone) => (
-                          <tr key={`roof-${zone}`} className="border-b border-gray-200 hover:bg-gray-50">
-                            <td className="px-4 py-3 font-semibold text-gray-900 border border-gray-300">
-                              Zone {zone}
-                            </td>
-                            <td className="px-4 py-3 text-center font-bold text-blue-600 border border-gray-300">
-                              {(report.roofResults as any)[`zone${zone}`]?.positive?.toFixed(2) || '-'}
-                            </td>
-                            <td className="px-4 py-3 text-center font-bold text-red-600 border border-gray-300">
-                              {(report.roofResults as any)[`zone${zone}`]?.negative?.toFixed(2) || '-'}
-                            </td>
-                          </tr>
-                        ))}
+                        {([1, 2, 3] as const).map((zone) => {
+                          // Where each zone is depends on the roof type, so the label comes from the calculator.
+                          // A zone with no area on this roof (too narrow) has no pressure: see the warnings.
+                          const zoneLabel = report.roofFigure?.zoneLabels?.[zone];
+                          const zoneAbsent = !(report.roofResults as any)[`zone${zone}`];
+                          return (
+                            <tr key={`roof-${zone}`} className="border-b border-gray-200 hover:bg-gray-50">
+                              <td className="px-4 py-3 font-semibold text-gray-900 border border-gray-300">
+                                Zone {zone}
+                                {zoneLabel ? ` (${zoneLabel})` : ''}
+                                {zoneAbsent ? ': not on this roof' : ''}
+                              </td>
+                              <td className="px-4 py-3 text-center font-bold text-blue-600 border border-gray-300">
+                                {zoneAbsent ? 'n/a' : (report.roofResults as any)[`zone${zone}`]?.positive?.toFixed(2) || '-'}
+                              </td>
+                              <td className="px-4 py-3 text-center font-bold text-red-600 border border-gray-300">
+                                {zoneAbsent ? 'n/a' : (report.roofResults as any)[`zone${zone}`]?.negative?.toFixed(2) || '-'}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

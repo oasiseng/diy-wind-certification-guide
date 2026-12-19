@@ -56,8 +56,8 @@ export {
 } from './formulas';
 
 // Roof C&C formulas
-export { getRoofGCp, calculateRoofPressure } from './roof-formulas';
-export type { RoofZone, RoofType } from './roof-formulas';
+export { getRoofGCp, getRoofFigure, getRoofZonesAbsent, calculateRoofPressure } from './roof-formulas';
+export type { RoofZone, RoofType, RoofLayout } from './roof-formulas';
 
 // Report generator
 export { generateReport } from './report-calculator';

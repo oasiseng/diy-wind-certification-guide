@@ -14,7 +14,7 @@ This platform calculates ASCE 7-22 Components & Cladding (C&C) wind pressures fo
 
 **Features:**
 - Full project reports with multiple openings (windows, doors, sliding doors)
-- Roof C&C pressures for all 3 zones across 10 roof types
+- Roof C&C pressures for 3 zones across 10 roof types. Eight follow ASCE 7-22 Figs. 30.3-2A to 2F; the two monoslope types over 3° keep unverified coefficients and every report on them carries a warning. A zone that has no area on a narrow roof is left out of the results, and the report says which pressure applies instead
 - HVHZ auto-detection from county name (Miami-Dade, Broward) with FBC 2023 overrides
 - NaN-safe validation on every numeric input — no garbage numbers in reports
 - Standalone HTML demo that works offline (no build step needed)
@@ -119,6 +119,8 @@ const report = generateReport({
 
 console.log(report.openingResults.length); // 3
 console.log(report.roofResults);           // { zone1: {...}, zone2: {...}, zone3: {...} }
+console.log(report.roofFigure.zoneLabels); // where each zone is: it depends on the roof type
+console.log(report.roofZonesAbsent);       // [] here. On a roof too narrow for a zone, that zone is listed here and left out of roofResults
 ```
 
 ### Key Formulas (ASCE 7-22 Chapter 30)

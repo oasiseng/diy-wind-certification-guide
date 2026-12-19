@@ -14,7 +14,7 @@
  */
 
 import type { ExposureCategory, RiskCategory } from './types';
-import type { RoofType } from './roof-formulas';
+import type { RoofType, RoofZone } from './roof-formulas';
 import {
   calculateKz,
   calculateVelocityPressure,
@@ -25,7 +25,7 @@ import {
   KE_SEA_LEVEL,
   GCPI_ENCLOSED,
 } from './formulas';
-import { calculateRoofPressure } from './roof-formulas';
+import { calculateRoofPressure, getRoofFigure, getRoofZonesAbsent } from './roof-formulas';
 import { applyHVHZOverrides, isHVHZCounty } from './hvhz-overrides';
 
 // ============================================================
@@ -138,12 +138,30 @@ export interface ProjectReport {
   };
   /** Results for each opening */
   openingResults: OpeningResult[];
-  /** Roof C&C results (if roof info provided) */
+  /**
+   * Roof C&C results (if roof info provided).
+   * A zone that has no area on this roof (a roof too narrow for it) has no entry: see roofZonesAbsent.
+   * Zone 3 is on every roof.
+   */
   roofResults?: {
-    zone1: { positive: number; negative: number };
-    zone2: { positive: number; negative: number };
+    zone1?: { positive: number; negative: number };
+    zone2?: { positive: number; negative: number };
     zone3: { positive: number; negative: number };
   };
+  /**
+   * The ASCE 7-22 figure behind the roof results, whether its coefficients are verified, and where each roof zone
+   * is for this roof type. Zone numbers mean different places on different roof types: print these labels.
+   */
+  roofFigure?: {
+    figure: string;
+    verified: boolean;
+    zoneLabels: Record<RoofZone, string>;
+  };
+  /**
+   * Roof zones that have no area on this roof. They are left out of roofResults, and a warning says which
+   * pressure applies instead. Empty when every zone is on the roof.
+   */
+  roofZonesAbsent?: RoofZone[];
   /** Any warnings */
   warnings: string[];
 }
@@ -225,7 +243,7 @@ export function generateReport(input: ProjectInput): ProjectReport {
   // Mean roof height hard limit — Chapter 30 Part 1 is only valid for h ≤ 60 ft
   if (input.meanRoofHeight > 60) {
     throw new Error(
-      `Mean roof height (${input.meanRoofHeight} ft) exceeds the 60 ft limit for ASCE 7-22 Chapter 30 Part 1 (low-rise C&C). Buildings taller than 60 ft require Part 3 methods and a licensed PE seal. Contact info@oasisengineering.com for a sealed engineering package.`
+      `Mean roof height (${input.meanRoofHeight} ft) exceeds the 60 ft limit for ASCE 7-22 Chapter 30 Part 1 (low-rise C&C). Buildings taller than 60 ft require Part 2 methods (Section 30.4) and a licensed PE seal. Contact info@oasisengineering.com for a sealed engineering package.`
     );
   }
 
@@ -289,7 +307,53 @@ export function generateReport(input: ProjectInput): ProjectReport {
 
   // Calculate roof pressures if roof info is provided
   let roofResults: ProjectReport['roofResults'] | undefined;
+  let roofFigure: ProjectReport['roofFigure'] | undefined;
+  let roofZonesAbsent: RoofZone[] | undefined;
   if (input.roof) {
+    if (!Number.isFinite(input.roof.effectiveArea) || input.roof.effectiveArea <= 0) {
+      throw new Error('Roof effective wind area must be a positive number.');
+    }
+    const figure = getRoofFigure(input.roof.roofType);
+    roofFigure = { figure: figure.figure, verified: figure.verified, zoneLabels: figure.zoneLabels };
+    if (!figure.verified) {
+      warnings.push(
+        `Roof pressures for "${input.roof.roofType}" use coefficients that have not been verified against ASCE 7-22 ${figure.figure}. A licensed engineer must confirm them before they are used.`
+      );
+    }
+
+    // Zones that have no area on a roof this narrow. Zone 1 is the lowest uplift, so reporting it for a roof
+    // that has no Zone 1 understates the load everywhere on that roof.
+    roofZonesAbsent = getRoofZonesAbsent(
+      input.roof.roofType,
+      input.buildingLength,
+      input.buildingWidth,
+      input.meanRoofHeight,
+      zoneEndWidth
+    );
+    if (roofZonesAbsent.length > 0) {
+      const least = Math.min(input.buildingLength, input.buildingWidth);
+      const longest = Math.max(input.buildingLength, input.buildingWidth);
+      const ft = (v: number) => `${Math.round(v * 10) / 10} ft`;
+      const h = input.meanRoofHeight;
+      const allZone3 = roofZonesAbsent.includes(2);
+      let why: string;
+      if (figure.layout === 'lowslope') {
+        why = allZone3
+          ? `this roof is ${ft(least)} by ${ft(longest)}, not wider than 0.4h = ${ft(0.4 * h)} and not longer than 1.2h = ${ft(1.2 * h)}, so the Zone 3 corner zones of ${figure.figure} cover all of it`
+          : `this roof is ${ft(least)} wide, which is not more than 1.2h = ${ft(1.2 * h)}, so the 0.6h-wide Zone 2 edge strips of ${figure.figure} meet and there is no Zone 1 on it`;
+      } else {
+        why = allZone3
+          ? `this roof is ${ft(least)} wide, which is not more than 2a = ${ft(2 * zoneEndWidth)}, so the Zone 3 eave strips of ${figure.figure} cover all of it`
+          : `this roof is ${ft(least)} wide, which is not more than 4a = ${ft(4 * zoneEndWidth)}, so the Zone 3 eave strips and the Zone 2 bands along the hips and ridge of ${figure.figure} cover all of it and there is no Zone 1 on it`;
+      }
+      warnings.push(
+        `Roof zones: ${why}. ` +
+          (allZone3
+            ? 'Use the Zone 3 pressure everywhere on this roof. No Zone 1 or Zone 2 pressure is reported.'
+            : 'The least uplift anywhere on this roof is the Zone 2 value. No Zone 1 pressure is reported.')
+      );
+    }
+
     const roofPressures = calculateRoofPressure({
       qh,
       effectiveWindArea: input.roof.effectiveArea,
@@ -298,19 +362,23 @@ export function generateReport(input: ProjectInput): ProjectReport {
     });
 
     roofResults = {
-      zone1: {
-        positive: roofPressures.zone1.positive,
-        negative: roofPressures.zone1.negative,
-      },
-      zone2: {
-        positive: roofPressures.zone2.positive,
-        negative: roofPressures.zone2.negative,
-      },
       zone3: {
         positive: roofPressures.zone3.positive,
         negative: roofPressures.zone3.negative,
       },
     };
+    if (!roofZonesAbsent.includes(1)) {
+      roofResults.zone1 = {
+        positive: roofPressures.zone1.positive,
+        negative: roofPressures.zone1.negative,
+      };
+    }
+    if (!roofZonesAbsent.includes(2)) {
+      roofResults.zone2 = {
+        positive: roofPressures.zone2.positive,
+        negative: roofPressures.zone2.negative,
+      };
+    }
   }
 
   // Compile the complete report
@@ -337,6 +405,8 @@ export function generateReport(input: ProjectInput): ProjectReport {
     },
     openingResults,
     roofResults,
+    roofFigure,
+    roofZonesAbsent,
     warnings,
   };
 
