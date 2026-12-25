@@ -8,11 +8,17 @@ import { DimensionsStep } from './DimensionsStep';
 import { ResultsStep } from './ResultsStep';
 import { ProductCompareStep } from './ProductCompareStep';
 import { LetterStep } from './LetterStep';
+import type { WindSpeedSource } from '@/lib/wind-inputs';
 
 interface FormData {
   county: string;
   isHVHZ: boolean;
+  /** 0 = not entered yet. There is deliberately no default wind speed. */
   ultimateWindSpeed: number;
+  /** Risk Category that was selected when the wind speed was typed. */
+  windSpeedRiskCategory: 1 | 2 | 3 | 4 | null;
+  /** Where the applicant says the wind speed came from ('' = not selected). */
+  windSpeedSource: WindSpeedSource | '';
   exposureCategory: ExposureCategory;
   riskCategory: 1 | 2 | 3 | 4;
   meanRoofHeight: number;
@@ -45,7 +51,12 @@ export function CalculatorWizard() {
   const [formData, setFormData] = useState<FormData>({
     county: '',
     isHVHZ: false,
-    ultimateWindSpeed: 130,
+    // Review 06: no pre-filled wind speed. The value is site- and Risk
+    // Category-specific; a default (previously 130 mph) flowed unchanged
+    // into the certification letter for every non-HVHZ county.
+    ultimateWindSpeed: 0,
+    windSpeedRiskCategory: null,
+    windSpeedSource: '',
     exposureCategory: 'C',
     riskCategory: 2,
     meanRoofHeight: 15,
@@ -224,14 +235,9 @@ export function CalculatorWizard() {
         <div className="text-sm text-gray-600">
           Step {currentStep} of {STEPS.length}
         </div>
-        {currentStep < 5 && (
-          <button
-            onClick={handleNext}
-            className="px-6 py-3 bg-blue-600 text-white rounded-lg font-semibold hover:bg-blue-700 transition-colors"
-          >
-            Next
-          </button>
-        )}
+        {/* Review 06: the wizard-level "Next" button was removed. It advanced
+            without running the current step's validation; each step has its
+            own validated Next button. */}
       </div>
     </div>
   );

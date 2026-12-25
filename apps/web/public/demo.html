@@ -270,7 +270,8 @@
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-2">Wind Speed (mph)</label>
-                        <input type="number" id="windSpeed" value="115" min="1" step="1">
+                        <input type="number" id="windSpeed" min="85" max="300" step="1" placeholder="Required - no default">
+                        <p class="text-xs text-gray-500 mt-1">Enter the wind speed for this address and Risk Category (ASCE 7 Hazard Tool or the adopted code map). There is no default.</p>
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-2">Exposure Category</label>
@@ -407,8 +408,8 @@
                                 <th>Size (W×H)</th>
                                 <th>Area (sq ft)</th>
                                 <th>Zone</th>
-                                <th>+DP (psf)</th>
-                                <th>-DP (psf)</th>
+                                <th>+DP (psf, strength level)</th>
+                                <th>-DP (psf, strength level)</th>
                                 <th>FL#</th>
                                 <th>NOA#</th>
                             </tr>
@@ -428,8 +429,8 @@
                         <thead>
                             <tr>
                                 <th>Zone</th>
-                                <th>+DP (psf)</th>
-                                <th>-DP (psf)</th>
+                                <th>+DP (psf, strength level)</th>
+                                <th>-DP (psf, strength level)</th>
                             </tr>
                         </thead>
                         <tbody id="roofPressuresBody">
@@ -478,6 +479,8 @@
         // This is a copy of ROOF_FIGURES in packages/asce7-calculator/src/roof-formulas.ts (see there for the
         // sources). Change both together: packages/asce7-calculator/tests/roof-and-report.test.ts compares them.
         // Monoslope roofs over 3 degrees are NOT verified against Figs. 30.3-5A and 30.3-5B.
+        // "areaLimit" is the effective wind area above which no further reduction is taken (getRoofAreaLimit in the
+        // package): the line ends beyond it have no outside check. Types not listed have no limit.
         // Keep the block between the two markers valid JSON.
         /* ROOF_DATA:BEGIN */
         const ROOF_DATA = {
@@ -488,6 +491,7 @@
                 "hip": {"1": "Field", "2": "Hips and ridge, a each side", "3": "Eave perimeter, a wide"},
                 "unverified": {"1": "location not verified", "2": "location not verified", "3": "location not verified"}
             },
+            "areaLimit": {"Gable 7-20°": 100, "Hip 7-20°": 100, "Monoslope 3-10°": 10, "Monoslope 10-30°": 10},
             "types": {
                 "Flat": {"figure": "Figure 30.3-2A", "verified": true, "layout": "lowslope", "labels": "lowslope", "pos": [10, 0.3, 100, 0.2], "1": [10, -1.7, 500, -1.0], "2": [10, -2.3, 500, -1.4], "3": [10, -3.2, 500, -1.4]},
                 "Gable ≤7°": {"figure": "Figure 30.3-2A", "verified": true, "layout": "lowslope", "labels": "lowslope", "pos": [10, 0.3, 100, 0.2], "1": [10, -1.7, 500, -1.0], "2": [10, -2.3, 500, -1.4], "3": [10, -3.2, 500, -1.4]},
@@ -503,11 +507,27 @@
         };
         /* ROOF_DATA:END */
 
-        // Wall GCp values (for zone 4 and 5, negative and positive)
+        // Wall GCp lines of Fig. 30.3-1: value at or below 10 sq ft ("min") and at or above 500 sq ft ("max").
+        // Copy of WALL_GCP_ENDPOINTS in packages/asce7-calculator/src/formulas.ts;
+        // packages/asce7-calculator/tests/demo-pressure-parity.test.ts compares them.
         const WALL_GCP = {
-            4: { neg: { min: -1.1, max: -0.85 }, pos: { min: 1.0, max: 0.7 } },
-            5: { neg: { min: -1.4, max: -1.0 }, pos: { min: 1.0, max: 0.7 } },
+            4: { neg: { min: -1.1, max: -0.8 }, pos: { min: 1.0, max: 0.7 } },
+            5: { neg: { min: -1.4, max: -0.8 }, pos: { min: 1.0, max: 0.7 } },
         };
+
+        // ASCE 7-22 Section 30.2.2: at least 16 psf in either direction. Pressures are reported to 0.1 psf rounded
+        // away from zero, never down. Same rules as calculateDesignPressureRaw and roundDemand in the package.
+        const MIN_PRESSURE_PSF = 16;
+        function roundDemand(value) {
+            const tenths = Math.max(Math.ceil(Math.abs(value) * 10 - 1e-9), 0) / 10;
+            return value < 0 ? -tenths : tenths;
+        }
+        function designPressures(qh, gcpPos, gcpNeg, GCpi) {
+            return {
+                positive: roundDemand(Math.max(qh * (gcpPos + GCpi), MIN_PRESSURE_PSF)),
+                negative: roundDemand(Math.min(qh * (gcpNeg - GCpi), -MIN_PRESSURE_PSF))
+            };
+        }
 
         // Opening counters by type prefix
         const openingCounters = { W: 0, D: 0, SL: 0, SF: 0, FW: 0, CW: 0 };
@@ -521,16 +541,79 @@
             'Fixed Window': { w: 48, h: 48 }, 'Curtain Wall': { w: 60, h: 96 }
         };
 
-        // HVHZ county normalization (mirrors TypeScript engine)
-        function normalizeCounty(county) {
-            const cleaned = county.trim().toLowerCase()
-                .replace(/\s+county$/i, '')
-                .replace(/[\s-]+/g, '-');
-            const aliases = {
-                'miami-dade': 'Miami-Dade', 'miamidade': 'Miami-Dade',
-                'miami': 'Miami-Dade', 'dade': 'Miami-Dade', 'broward': 'Broward'
-            };
-            return aliases[cleaned] || null;
+        // Jurisdiction resolution - JS port of resolveCounty() in
+        // packages/asce7-calculator/src/hvhz-overrides.ts. Keep the two in step:
+        // packages/asce7-calculator/tests/review06-demo-parity.test.ts compares them.
+        // Review 06: an unrecognised county is a blocking error, it is no longer
+        // treated silently as "not HVHZ" ("Miami-Dade County, FL" used to skip
+        // FBC Section 1620).
+        const FLORIDA_COUNTIES = ['Alachua','Baker','Bay','Bradford','Brevard','Broward','Calhoun','Charlotte','Citrus','Clay','Collier','Columbia','DeSoto','Dixie','Duval','Escambia','Flagler','Franklin','Gadsden','Gilchrist','Glades','Gulf','Hamilton','Hardee','Hendry','Hernando','Highlands','Hillsborough','Holmes','Indian River','Jackson','Jefferson','Lafayette','Lake','Lee','Leon','Levy','Liberty','Madison','Manatee','Marion','Martin','Miami-Dade','Monroe','Nassau','Okaloosa','Okeechobee','Orange','Osceola','Palm Beach','Pasco','Pinellas','Polk','Putnam','St. Johns','St. Lucie','Santa Rosa','Sarasota','Seminole','Sumter','Suwannee','Taylor','Union','Volusia','Wakulla','Walton','Washington'];
+        function countyKey(name) {
+            return name.toLowerCase().replace(/\bsaint\b/g, 'st').replace(/[^a-z]/g, '');
+        }
+        const FLORIDA_COUNTY_BY_KEY = (function() {
+            const map = Object.create(null);
+            FLORIDA_COUNTIES.forEach(function(n) { map[countyKey(n)] = n; });
+            map['dade'] = 'Miami-Dade';
+            map['miami'] = 'Miami-Dade';
+            return map;
+        })();
+        const US_STATES = { alabama:'AL', alaska:'AK', arizona:'AZ', arkansas:'AR', california:'CA', colorado:'CO', connecticut:'CT', delaware:'DE', florida:'FL', fla:'FL', georgia:'GA', hawaii:'HI', idaho:'ID', illinois:'IL', indiana:'IN', iowa:'IA', kansas:'KS', kentucky:'KY', louisiana:'LA', maine:'ME', maryland:'MD', massachusetts:'MA', michigan:'MI', minnesota:'MN', mississippi:'MS', missouri:'MO', montana:'MT', nebraska:'NE', nevada:'NV', 'new hampshire':'NH', 'new jersey':'NJ', 'new mexico':'NM', 'new york':'NY', 'north carolina':'NC', 'north dakota':'ND', ohio:'OH', oklahoma:'OK', oregon:'OR', pennsylvania:'PA', 'rhode island':'RI', 'south carolina':'SC', 'south dakota':'SD', tennessee:'TN', texas:'TX', utah:'UT', vermont:'VT', virginia:'VA', washington:'WA', 'west virginia':'WV', wisconsin:'WI', wyoming:'WY', 'district of columbia':'DC', 'puerto rico':'PR', guam:'GU', 'american samoa':'AS', 'virgin islands':'VI', 'us virgin islands':'VI', 'northern mariana islands':'MP' };
+        const US_STATE_CODES = Object.keys(US_STATES).map(function(k) { return US_STATES[k]; });
+        function normalizeState(state) {
+            if (state == null) return null;
+            const st = String(state).trim().toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ');
+            if (!st) return null;
+            if (Object.prototype.hasOwnProperty.call(US_STATES, st)) return US_STATES[st];
+            const upper = st.toUpperCase();
+            return US_STATE_CODES.indexOf(upper) >= 0 ? upper : null;
+        }
+        function resolveCounty(county, state) {
+            const raw = typeof county === 'string' ? county : '';
+            let text = raw.normalize('NFKC').replace(/[\u2010-\u2015\u2212]/g, '-').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+            if (!text) return { status: 'unrecognized', reason: 'County is required.' };
+            let suffixState = null;
+            const comma = text.lastIndexOf(',');
+            if (comma >= 0) {
+                const tail = text.slice(comma + 1).replace(/[0-9-]/g, ' ').trim();
+                const parsed = normalizeState(tail);
+                // "Broward, Co." is short for "Broward County", not Colorado (same rule as the package)
+                const before = text.slice(0, comma).trim();
+                const floridaName = FLORIDA_COUNTY_BY_KEY[countyKey(before)];
+                const stateField = normalizeState(state);
+                if (/^co\.?$/.test(tail) && floridaName && stateField !== 'CO' && (stateField !== null || HVHZ_COUNTIES[floridaName])) { text = before; }
+                else if (parsed) { suffixState = parsed; text = text.slice(0, comma).trim(); }
+                else if (tail === '' || tail === 'usa' || tail === 'us' || tail === 'united states') { text = text.slice(0, comma).trim(); }
+            }
+            if (!suffixState) {
+                const m = text.match(/^(.*\S)\s+(fl|fla|florida)\.?$/);
+                if (m) { suffixState = 'FL'; text = m[1].trim(); }
+            }
+            const explicitState = normalizeState(state);
+            if (state != null && String(state).trim() !== '' && !explicitState) {
+                return { status: 'unrecognized', reason: 'State "' + state + '" is not a recognized US state.' };
+            }
+            if (explicitState && suffixState && explicitState !== suffixState) {
+                return { status: 'ambiguous', reason: 'County "' + raw + '" names state ' + suffixState + ' but the state field is ' + explicitState + '.' };
+            }
+            const resolvedState = explicitState || suffixState || 'FL';
+            const name = text.replace(/^county of /, '').replace(/[\s,]+(county|cnty|cty|co)\.?$/, '').replace(/[.,]+$/, '').trim();
+            if (resolvedState !== 'FL') return { status: 'outside-florida', county: name || raw.trim(), state: resolvedState };
+            const canonical = FLORIDA_COUNTY_BY_KEY[countyKey(name)];
+            if (canonical) {
+                return HVHZ_COUNTIES[canonical]
+                    ? { status: 'hvhz', county: canonical, state: 'FL' }
+                    : { status: 'florida-non-hvhz', county: canonical, state: 'FL' };
+            }
+            if (/\b(miami|dade|broward)\b/.test(name.replace(/-/g, ' '))) {
+                return { status: 'ambiguous', reason: '"' + raw.trim() + '" is not a county name but refers to Miami-Dade or Broward. Enter the county ("Miami-Dade" or "Broward") so the FBC Section 1620 HVHZ wind speed and exposure can be applied.' };
+            }
+            return { status: 'unrecognized', reason: '"' + raw.trim() + '" is not a Florida county. Enter the county name (for example "Broward", "Palm Beach", "St. Johns"), not a city or ZIP code. HVHZ status cannot be determined from this value.' };
+        }
+        // Kept for callers that only need the HVHZ key (or null).
+        function normalizeCounty(county, state) {
+            const r = resolveCounty(county, state);
+            return r.status === 'hvhz' ? r.county : null;
         }
 
         const HVHZ_COUNTIES = {
@@ -559,23 +642,24 @@
             document.getElementById('state').addEventListener('change', function() {
                 const hvhzContainer = document.getElementById('hvhzContainer');
                 hvhzContainer.style.display = this.value === 'FL' ? 'block' : 'none';
+                syncHvhzBox();
             });
             // County auto-detect for HVHZ
-            document.getElementById('county').addEventListener('input', function() {
-                const canonical = normalizeCounty(this.value);
-                const hvhzCheckbox = document.getElementById('hvhz');
-                const hvhzContainer = document.getElementById('hvhzContainer');
-                if (canonical && HVHZ_COUNTIES[canonical]) {
-                    hvhzCheckbox.checked = true;
-                    hvhzContainer.style.display = 'block';
-                }
-            });
+            document.getElementById('county').addEventListener('input', syncHvhzBox);
             // Add opening buttons
             document.getElementById('addOpeningBtn').addEventListener('click', () => addOpening('Window'));
             const addDoorBtn = document.getElementById('addDoorBtn');
             if (addDoorBtn) addDoorBtn.addEventListener('click', () => addOpening('Door'));
             const addSlidingBtn = document.getElementById('addSlidingBtn');
             if (addSlidingBtn) addSlidingBtn.addEventListener('click', () => addOpening('Sliding Door'));
+        }
+
+        // The HVHZ box follows the county and state: ticked for Broward and Miami-Dade, cleared for anything else,
+        // so a box left ticked from an earlier county does not block the next one.
+        function syncHvhzBox() {
+            const canonical = normalizeCounty(document.getElementById('county').value, document.getElementById('state').value);
+            document.getElementById('hvhz').checked = !!canonical;
+            if (canonical) document.getElementById('hvhzContainer').style.display = 'block';
         }
 
         function toggleCollapse(header) {
@@ -673,7 +757,8 @@
 
         function getRoofGCp(roofType, zone, area, isPositive) {
             const t = ROOF_DATA.types[roofType];
-            return gcpOnLine(area, isPositive ? t.pos : t[zone]);
+            const limit = ROOF_DATA.areaLimit[roofType] || Infinity;
+            return gcpOnLine(Math.min(area, limit), isPositive ? t.pos : t[zone]);
         }
 
         // Roof zones with no area on a roof of these plan dimensions (same rules as getRoofZonesAbsent in
@@ -735,8 +820,19 @@
 
             // HVHZ auto-detection and overrides
             const hvhzWarnings = [];
-            const canonical = normalizeCounty(county);
-            const isHVHZ = document.getElementById('hvhz').checked || (canonical && HVHZ_COUNTIES[canonical]);
+            const jurisdiction = resolveCounty(county, state);
+            if (jurisdiction.status === 'ambiguous' || jurisdiction.status === 'unrecognized') {
+                alert(jurisdiction.reason);
+                return;
+            }
+            const canonical = jurisdiction.status === 'hvhz' ? jurisdiction.county : null;
+            if (document.getElementById('hvhz').checked && !canonical) {
+                alert('HVHZ was selected but ' + jurisdiction.county + (jurisdiction.status === 'outside-florida' ? ', ' + jurisdiction.state : ' County, Florida') +
+                    ' is not in the High-Velocity Hurricane Zone. The HVHZ consists of Broward and Miami-Dade counties only (FBC 2023, Building, Section 202). Clear the HVHZ box or correct the county.');
+                return;
+            }
+            // HVHZ is decided by the resolved county, never by the checkbox alone.
+            const isHVHZ = !!canonical;
 
             if (isHVHZ && canonical && HVHZ_COUNTIES[canonical]) {
                 const hvhzConfig = HVHZ_COUNTIES[canonical];
@@ -794,14 +890,13 @@
                 const gcpNeg = getWallGCp(zone, area, false);
 
                 // Design pressures
-                const dpPos = qh * (gcpPos + GCpi);
-                const dpNeg = qh * (gcpNeg - GCpi);
+                const dp = designPressures(qh, gcpPos, gcpNeg, GCpi);
 
                 openingsData.push({
                     mark, type, width, height, floor, zone, manufacturer, model, fl, noa,
                     area: area.toFixed(2),
-                    dpPos: dpPos.toFixed(1),
-                    dpNeg: dpNeg.toFixed(1)
+                    dpPos: dp.positive.toFixed(1),
+                    dpNeg: dp.negative.toFixed(1)
                 });
             });
             if (openingError) return;
@@ -815,15 +910,8 @@
             [1, 2, 3].forEach(zone => {
                 const gcpPos = getRoofGCp(roofType, zone, roofArea, true);
                 const gcpNeg = getRoofGCp(roofType, zone, roofArea, false);
-                // Worst case of both ±GCpi load cases
-                const posCase1 = qh * (gcpPos + GCpi);
-                const posCase2 = qh * (gcpPos - GCpi);
-                const negCase1 = qh * (gcpNeg - GCpi);
-                const negCase2 = qh * (gcpNeg + GCpi);
-                roofZones[zone] = {
-                    positive: Math.max(posCase1, posCase2),
-                    negative: Math.min(negCase1, negCase2)
-                };
+                // Worst case of both ±GCpi load cases, held to the 16 psf minimum
+                roofZones[zone] = designPressures(qh, gcpPos, gcpNeg, GCpi);
             });
 
             // Warnings (HVHZ warnings already collected above)
@@ -832,7 +920,9 @@
             // Roof: unverified coefficients, and zones that have no area on a roof this narrow
             const roofInfo = ROOF_DATA.types[roofType];
             if (!roofInfo.verified) {
-                warnings.push('Roof pressures for "' + roofType + '" use coefficients that have not been verified against ASCE 7-22 ' + roofInfo.figure + '. A licensed engineer must confirm them before they are used.');
+                warnings.push('Roof pressures for "' + roofType + '" use coefficients that have not been verified against ASCE 7-22 ' + roofInfo.figure + '. No reduction for effective wind area is taken. A licensed engineer must confirm them before they are used.');
+            } else if (roofArea > (ROOF_DATA.areaLimit[roofType] || Infinity)) {
+                warnings.push('Roof effective wind area above ' + ROOF_DATA.areaLimit[roofType] + ' sq ft: the GCp lines of ASCE 7-22 ' + roofInfo.figure + ' used here have an outside check up to that area only, so its coefficients are used for the larger area.');
             }
             const longestDim = Math.max(buildingLength, buildingWidth);
             const roofAbsent = getRoofZonesAbsent(roofType, leastDim, longestDim, roofHeight, a);
@@ -880,7 +970,7 @@
                 { name: 'Kz (Exposure)', value: data.Kz.toFixed(3) },
                 { name: 'Kzt (Topography)', value: data.Kzt.toFixed(3) },
                 { name: 'Ke (Elevation)', value: data.Ke.toFixed(3) },
-                { name: 'qh (Velocity Pressure)', value: data.qh.toFixed(2) + ' psf' },
+                { name: 'qh × Kd (Velocity Pressure)', value: data.qh.toFixed(2) + ' psf' },
                 { name: 'GCpi (Internal)', value: '±' + data.GCpi.toFixed(2) },
                 { name: "Zone End Width 'a'", value: data.a.toFixed(2) + ' ft' }
             ];

@@ -5,6 +5,8 @@ import {
   getRoofGCp,
   getRoofFigure,
   getRoofZonesAbsent,
+  getRoofAreaLimit,
+  ROOF_AREA_REDUCTION,
   calculateRoofPressure,
   calculateKz,
   calculateVelocityPressure,
@@ -53,8 +55,9 @@ function expectSpots(roofType: RoofType, rows: { pos: Spot; 1: Spot; 2: Spot; 3:
 }
 
 /**
- * Hand value against a reported pressure. calculateVelocityPressure rounds qh to 0.1 psf before it is used and the
- * result is rounded to 0.1 psf again, so a pressure can sit up to about 0.25 psf from the unrounded hand value.
+ * Hand value against a reported pressure. The package reports a pressure to 0.1 psf rounded away from zero
+ * (Review 07: roundDemand; qh itself is no longer rounded first) and the hand values here are typed to 0.1 psf, so
+ * a reported pressure can sit up to about 0.15 psf from the hand value. Review 08's allowance of 0.25 psf is kept.
  */
 const expectPsf = (got: number, hand: number, what: string) => expect(Math.abs(got - hand), what).toBeLessThanOrEqual(0.25);
 
@@ -161,13 +164,44 @@ describe('Roof C&C Calculator — ASCE 7-22 Accuracy', () => {
 
     it('Figs. 30.3-2B and 2E above 100 sq ft: NOT independently sourced (records the roof-wind-calculator end points)', () => {
       // [IRC] stops at 100 sq ft. These end points are the ones in roof-wind-calculator's cc-wind.js and still need
-      // an engineer's check against the figures. A change here must come with a source.
-      expect(getRoofGCp(300, 1, 'Gable 7-20°').negative).toBe(-0.5);
-      expect(getRoofGCp(200, 2, 'Gable 7-20°').negative).toBe(-1.0);
-      expect(getRoofGCp(200, 1, 'Gable 7-20°').positive).toBe(0.3);
-      expect(getRoofGCp(200, 1, 'Hip 7-20°').negative).toBe(-0.8);
-      expect(getRoofGCp(200, 2, 'Hip 7-20°').negative).toBe(-1.3);
-      expect(getRoofGCp(200, 3, 'Hip 7-20°').negative).toBe(-1.4);
+      // an engineer's check against the figures. A change here must come with a source. They are used only when the
+      // reduction is taken along the whole line ('full'), which is not the package setting: see the next test.
+      expect(getRoofGCp(300, 1, 'Gable 7-20°', 'full').negative).toBe(-0.5);
+      expect(getRoofGCp(200, 2, 'Gable 7-20°', 'full').negative).toBe(-1.0);
+      expect(getRoofGCp(200, 1, 'Gable 7-20°', 'full').positive).toBe(0.3);
+      expect(getRoofGCp(200, 1, 'Hip 7-20°', 'full').negative).toBe(-0.8);
+      expect(getRoofGCp(200, 2, 'Hip 7-20°', 'full').negative).toBe(-1.3);
+      expect(getRoofGCp(200, 3, 'Hip 7-20°', 'full').negative).toBe(-1.4);
+    });
+
+    it('The area reduction stops where the outside check stops: Figs. 30.3-2B and 2E keep their 100 sq ft values', () => {
+      expect(ROOF_AREA_REDUCTION).toBe('confirmed');
+      // By hand on the lines: -2.0 + 1.5 ln(10)/ln(30) = -0.985; -2.7 + 1.7 ln(10)/ln(20) = -1.393;
+      // -1.8 + 1.0 ln(10)/ln(20) = -1.031; -2.4 + 1.1 ln(10)/ln(20) = -1.555; -2.6 + 1.2 ln(10)/ln(20) = -1.678
+      const held: [RoofType, [number, number, number], number][] = [
+        ['Gable 7-20°', [-0.985, -1.393, -1.8], 0.369], // + : 0.6 - 0.3 ln(10)/ln(20)
+        ['Hip 7-20°', [-1.031, -1.555, -1.678], 0.3],
+      ];
+      for (const [roofType, z, pos] of held) {
+        for (const area of [100, 101, 200, 300, 500, 1000]) {
+          ZONES.forEach((zone, i) => expect(getRoofGCp(area, zone, roofType).negative, `${roofType} Zone ${zone} at ${area}`).toBeCloseTo(z[i], 3));
+          expect(getRoofGCp(area, 1, roofType).positive).toBeCloseTo(pos, 3);
+        }
+      }
+      // Lines with an outside check over their whole length are not cut short
+      for (const roofType of ['Flat', 'Gable ≤7°', 'Monoslope ≤3°', 'Gable 20-27°', 'Gable 27-45°', 'Hip 20-27°'] as RoofType[]) {
+        expect(getRoofAreaLimit(roofType)).toBe(Infinity);
+        for (const zone of ZONES) expect(getRoofGCp(400, zone, roofType)).toEqual(getRoofGCp(400, zone, roofType, 'full'));
+      }
+    });
+
+    it('No area reduction on the unverified monoslope types, and none on any type when the switch is "none"', () => {
+      for (const roofType of ['Monoslope 3-10°', 'Monoslope 10-30°'] as RoofType[]) {
+        for (const zone of ZONES) expect(getRoofGCp(500, zone, roofType)).toEqual(getRoofGCp(10, zone, roofType));
+      }
+      for (const roofType of ALL_TYPES) {
+        for (const zone of ZONES) expect(getRoofGCp(500, zone, roofType, 'none')).toEqual(getRoofGCp(10, zone, roofType));
+      }
     });
 
     it('The positive coefficient depends on the effective wind area', () => {
@@ -378,7 +412,8 @@ describe.skipIf(!existsSync(demoPath))('apps/web/public/demo.html carries the sa
   const begin = html.indexOf('/* ROOF_DATA:BEGIN */');
   const end = html.indexOf('/* ROOF_DATA:END */');
   const block = begin >= 0 && end > begin ? html.slice(begin + '/* ROOF_DATA:BEGIN */'.length, end) : '';
-  const demo = block ? JSON.parse(block.replace(/^\s*const ROOF_DATA =/, '').replace(/;\s*$/, '')) : { types: {}, labels: {} };
+  const demo = block ? JSON.parse(block.replace(/^\s*const ROOF_DATA =/, '').replace(/;\s*$/, '')) : { types: {}, labels: {}, areaLimit: {} };
+  const limit = (roofType: RoofType): number => demo.areaLimit[roofType] ?? Infinity;
   const onLine = (area: number, [a1, v1, a2, v2]: number[]) =>
     area <= a1 ? v1 : area >= a2 ? v2 : v1 + ((v2 - v1) * Math.log(area / a1)) / Math.log(a2 / a1);
 
@@ -390,11 +425,13 @@ describe.skipIf(!existsSync(demoPath))('apps/web/public/demo.html carries the sa
 
   it('same GCp at every area, zone and roof type', () => {
     for (const roofType of ALL_TYPES) {
+      expect(limit(roofType), `${roofType} area limit`).toBe(getRoofAreaLimit(roofType));
       const t = demo.types[roofType];
       for (const area of [5, 10, 14, 20, 50, 99, 100, 150, 200, 250, 300, 400, 500, 800]) {
-        expect(Math.abs(onLine(area, t.pos) - getRoofGCp(area, 1, roofType).positive), `${roofType} + at ${area}`).toBeLessThanOrEqual(0.0006);
+        const used = Math.min(area, limit(roofType));
+        expect(Math.abs(onLine(used, t.pos) - getRoofGCp(area, 1, roofType).positive), `${roofType} + at ${area}`).toBeLessThanOrEqual(0.0006);
         for (const zone of ZONES) {
-          expect(Math.abs(onLine(area, t[zone]) - getRoofGCp(area, zone, roofType).negative), `${roofType} Zone ${zone} at ${area}`).toBeLessThanOrEqual(0.0006);
+          expect(Math.abs(onLine(used, t[zone]) - getRoofGCp(area, zone, roofType).negative), `${roofType} Zone ${zone} at ${area}`).toBeLessThanOrEqual(0.0006);
         }
       }
     }

@@ -15,9 +15,13 @@
  *
  * Key equation:
  *   p = qh × [(GCp) − (GCpi)]                     (Eq. 30.3-1)
+ *   |p| ≥ 16 psf in either direction              (Section 30.2.2; added by Review 07)
  *
  * This package carries the directionality factor Kd inside qh (calculateVelocityPressure in formulas.ts). ASCE 7-22
  * applies Kd in the pressure equation instead; the product is the same.
+ *
+ * Pressures are strength level (LRFD), not ASD. They are reported to 0.1 psf rounded away from zero, so a reported
+ * pressure is never smaller in magnitude than the calculated one (Review 07: roundDemand in formulas.ts).
  *
  * Where:
  *   qh  = velocity pressure at mean roof height, including Kd (psf)
@@ -38,11 +42,13 @@
  *   - Figs. 30.3-2B and 2E: by back-calculating the printed 2024 IRC Table R301.2.1(1) at every wind speed in that
  *     table. That table stops at 100 sq ft, so it confirms these lines from 10 to 100 sq ft only. Where a line of
  *     these two figures runs on past 100 sq ft (to 200 or 300 sq ft), its end point is the one used by
- *     roof-wind-calculator (cc-wind.js) and has NOT been confirmed against the figures or their commentary
- *     tables: an engineer must confirm it before these roof types are used above 100 sq ft.
+ *     roof-wind-calculator (cc-wind.js) and has NOT been confirmed here against the figures or their commentary
+ *     tables. Until an engineer confirms them, these two roof types keep the 100 sq ft values at larger areas:
+ *     see ROOF_AREA_REDUCTION below, which is the one place to change this.
  *   - Monoslope roofs over 3°: the three-zone values this file had before are kept unchanged. They have NOT been
  *     checked against Figs. 30.3-5A and 30.3-5B. getRoofFigure() reports them as unverified and generateReport()
- *     adds a warning. A licensed engineer must confirm them before they are used.
+ *     adds a warning. No reduction for area is taken on them (the 10 sq ft values apply at every area). A licensed
+ *     engineer must confirm them before they are used.
  * Do not check Fig. 30.3-2A against the 2024 IRC table: its "0 to 7 degrees" block prints less uplift above 10 sq ft
  * than the figure and Table C30.3-2 give.
  *
@@ -53,7 +59,23 @@
  * hip roof. getRoofFigure() returns the meaning of each zone for a roof type; a report must print that, not a fixed
  * label. Zone 1′ of Fig. 30.3-2A (the interior of a roof wider than 2.4 h) is not offered: Zone 1 is used there,
  * which is the larger value.
+ *
+ * Review 07 and Review 08
+ * -----------------------
+ * Both reviews replaced the roof table this file had at f8634e9, which was not the ASCE 7-22 one. Review 07 set the
+ * coefficients at 10 sq ft from a county ASCE 7-22 roof chart and applied NO reduction for larger areas, because it
+ * could not read the figure lines. Review 08 supplied the lines above. The two agree at 10 sq ft and below for every
+ * roof type, so the Review 08 lines are used at every area and Review 07's no-reduction rule is retired: above
+ * 10 sq ft this file reports less uplift than the Review 07 patch did.
+ * Combined Reviews 06, 07 and 08: the reduction is taken only over areas where a line has an outside check
+ * (ROOF_AREA_REDUCTION = 'confirmed').
+ * Kept from Review 07: the Section 30.2.2 minimum, rounding away from zero, the stricter input checks,
+ * ROOF_GCP_UNVERIFIED (now read from the `verified` flags) and ROOF_GCP_NOTICE. Review 07 printed that notice with
+ * every roof result. It is now printed only where this file itself says a line is not confirmed: Figs. 30.3-2B and
+ * 2E above 100 sq ft (roofGCpNoticeApplies).
  */
+
+import { MIN_CC_DESIGN_PRESSURE_PSF, roundDemand } from './formulas';
 
 /** Roof zone types per ASCE 7-22 roof pressure figures */
 export type RoofZone = 1 | 2 | 3;
@@ -249,6 +271,72 @@ const GCPI_ENCLOSED = 0.18;
 const GCPI_PARTIALLY_ENCLOSED = 0.55;
 
 // ============================================================
+// Coefficients that are not confirmed (Review 07 exports, reconciled with Review 08)
+// ============================================================
+
+/** Roof types whose coefficients are not verified against ASCE 7-22: the ones ROOF_FIGURES marks `verified: false`. */
+export const ROOF_GCP_UNVERIFIED: ReadonlyArray<RoofType> = (Object.keys(ROOF_FIGURES) as RoofType[]).filter(
+  (roofType) => !ROOF_FIGURES[roofType].verified
+);
+
+/**
+ * How far the reduction of roof GCp with effective wind area is taken:
+ *   'full'       along the whole of every line in ROOF_FIGURES
+ *   'confirmed'  only up to the area in GCP_LINES_CONFIRMED_TO_SF; larger areas keep the value at that area
+ *   'none'       no reduction: the 10 sq ft values at every area (the Review 07 rule)
+ */
+export type RoofAreaReduction = 'full' | 'confirmed' | 'none';
+
+/**
+ * THE SWITCH for the area reduction. Everything that reports a roof pressure reads it through getRoofGCp().
+ * 'confirmed' can only report the same or more uplift than 'full'. Set it to 'full' once an engineer has checked the
+ * line ends of Figs. 30.3-2B and 2E above 100 sq ft against the standard, or raise or remove the entry of one figure
+ * in GCP_LINES_CONFIRMED_TO_SF. apps/web/public/demo.html carries a copy of the limits; the tests compare the two.
+ */
+export const ROOF_AREA_REDUCTION: RoofAreaReduction = 'confirmed';
+
+/**
+ * Effective wind area (sq ft) up to which the GCp lines of a roof type have an outside check, where that is less than
+ * the lines run to: see "Where the numbers come from" at the top of this file. The unverified monoslope types have no
+ * outside check at any area, so they stay at their 10 sq ft values.
+ */
+const GCP_LINES_CONFIRMED_TO_SF: Partial<Record<RoofType, number>> = {
+  'Gable 7-20°': 100,
+  'Hip 7-20°': 100,
+  'Monoslope 3-10°': 10,
+  'Monoslope 10-30°': 10,
+};
+
+/** Effective wind area (sq ft) above which no further reduction is taken for a roof type. Infinity = no limit. */
+export function getRoofAreaLimit(
+  roofType: RoofType,
+  reduction: RoofAreaReduction = ROOF_AREA_REDUCTION
+): number {
+  if (reduction === 'none') return 10;
+  if (reduction === 'full') return Infinity;
+  return GCP_LINES_CONFIRMED_TO_SF[roofType] ?? Infinity;
+}
+
+/**
+ * Notice for roof results where the area reduction stops at the confirmed area. Review 07 printed a notice with
+ * every roof result; it is now printed only where roofGCpNoticeApplies() is true.
+ */
+export const ROOF_GCP_NOTICE =
+  'Roof effective wind area above 100 sq ft on a gable or hip roof over 7° and up to 20°: the GCp lines of ' +
+  'ASCE 7-22 Figures 30.3-2B and 30.3-2E used here have an outside check up to 100 sq ft only, so the 100 sq ft ' +
+  'coefficients are used for the larger area. A licensed engineer may confirm smaller values from the figures.';
+
+/**
+ * Whether ROOF_GCP_NOTICE applies: the roof type is a verified one whose GCp lines have an outside check only up to
+ * a smaller area than they run to, and the effective wind area is above that area. The unverified types carry their
+ * own warning instead.
+ */
+export function roofGCpNoticeApplies(roofType: RoofType, effectiveWindArea: number): boolean {
+  const confirmedTo = GCP_LINES_CONFIRMED_TO_SF[roofType];
+  return ROOF_FIGURES[roofType].verified && confirmedTo !== undefined && effectiveWindArea > confirmedTo;
+}
+
+// ============================================================
 // Interpolation Helper
 // ============================================================
 
@@ -338,38 +426,44 @@ export function getRoofZonesAbsent(
  * Get roof GCp coefficients for a given zone, effective area, and roof type.
  *
  * Both the positive and the negative coefficient depend on the effective wind area. Each follows its own line of
- * the figure: constant up to the line's first area (10 sq ft), log-linear to its second, constant beyond.
+ * the figure: constant up to the line's first area (10 sq ft), log-linear to its second, constant beyond. The area
+ * used on the line is limited by getRoofAreaLimit(): see ROOF_AREA_REDUCTION.
  *
- * @param effectiveWindArea - Effective wind area in sq ft
+ * @param effectiveWindArea - Effective wind area in sq ft (a positive number)
  * @param zone              - Roof zone (1, 2, or 3)
  * @param roofType          - Roof type (e.g., "Flat", "Gable 20-27°")
+ * @param reduction         - How far the area reduction is taken; leave out for the package setting
  * @returns { positive: GCp+, negative: GCp- }
- * @throws Error if roof type is not supported or the area is not a number
+ * @throws Error if the roof type is not supported, the zone is not 1, 2 or 3, or the area is not a positive number
  */
 export function getRoofGCp(
   effectiveWindArea: number,
   zone: RoofZone,
-  roofType: RoofType
+  roofType: RoofType,
+  reduction: RoofAreaReduction = ROOF_AREA_REDUCTION
 ): { positive: number; negative: number } {
   // Validate roof type
   const data = ROOF_FIGURES[roofType];
   if (!data) {
     throw new Error(`Unsupported roof type: ${roofType}`);
   }
-  if (!data.negative[zone]) {
-    throw new Error(`Unsupported roof zone: ${zone}`);
+  // Review 07: only 1, 2 and 3 are roof zones. A lookup alone lets an inherited key such as "toString" through.
+  if (zone !== 1 && zone !== 2 && zone !== 3) {
+    throw new Error(`Unsupported roof zone: ${String(zone)}. Roof zone must be 1, 2, or 3.`);
   }
   // NaN compares false with everything, so it would pass through the interpolation and come out as NaN.
-  if (!Number.isFinite(effectiveWindArea)) {
-    throw new Error('Effective wind area must be a number.');
+  // Review 07: an area of zero or less is refused as well.
+  if (!Number.isFinite(effectiveWindArea) || effectiveWindArea <= 0) {
+    throw new Error(
+      `Effective wind area must be a positive number of square feet (received ${String(effectiveWindArea)}).`
+    );
   }
 
-  const positive = gcpOnLine(effectiveWindArea, data.positive);
-  const negative = gcpOnLine(effectiveWindArea, data.negative[zone]);
-
+  const area = Math.min(effectiveWindArea, getRoofAreaLimit(roofType, reduction));
+  // Not rounded here: rounding GCp first can bring a pressure down by 0.1 psf
   return {
-    positive: Math.round(positive * 1000) / 1000,
-    negative: Math.round(negative * 1000) / 1000,
+    positive: gcpOnLine(area, data.positive),
+    negative: gcpOnLine(area, data.negative[zone]),
   };
 }
 
@@ -382,13 +476,17 @@ export function getRoofGCp(
  *   - Positive pressure: max of qh*(GCp+ + GCpi), qh*(GCp+ - GCpi)
  *   - Negative pressure: min of qh*(GCp- - GCpi), qh*(GCp- + GCpi)
  *
+ * Each result is then held to the Section 30.2.2 minimum of 16 psf in its own direction and reported to 0.1 psf
+ * rounded away from zero, never down (Review 07). Pressures are strength level.
+ *
  * What each zone means depends on the roof type: see getRoofFigure(roofType).zoneLabels.
  *
- * @param params.qh                 - Velocity pressure at mean roof height (psf)
+ * @param params.qh                 - Velocity pressure at mean roof height, including Kd (psf); a positive number
  * @param params.effectiveWindArea  - Effective wind area in sq ft
  * @param params.roofType           - Roof type (e.g., "Flat", "Gable 20-27°")
  * @param params.enclosureType      - "Enclosed" or "Partially Enclosed"
  * @returns Pressures for zones 1, 2, 3 with positive and negative values (psf)
+ * @throws Error if qh is not a positive number, the enclosure type is not one of the two, or getRoofGCp refuses
  */
 export function calculateRoofPressure(params: {
   qh: number;
@@ -401,6 +499,16 @@ export function calculateRoofPressure(params: {
   zone3: { positive: number; negative: number };
 } {
   const { qh, effectiveWindArea, roofType, enclosureType } = params;
+
+  // Review 07: refuse inputs that would otherwise come out as NaN, or as GCpi for the wrong enclosure
+  if (!Number.isFinite(qh) || qh <= 0) {
+    throw new Error(`Velocity pressure must be a positive number (received ${String(qh)}).`);
+  }
+  if (enclosureType !== 'Enclosed' && enclosureType !== 'Partially Enclosed') {
+    throw new Error(
+      `Enclosure type must be "Enclosed" or "Partially Enclosed" (received "${String(enclosureType)}").`
+    );
+  }
 
   // Select GCpi based on enclosure type
   const gcpi = enclosureType === 'Enclosed' ? GCPI_ENCLOSED : GCPI_PARTIALLY_ENCLOSED;
@@ -440,9 +548,10 @@ export function calculateRoofPressure(params: {
     const negPressure2 = qh * (gcpNeg + gcpi);
     const negativePressure = Math.min(negPressure1, negPressure2);
 
+    // Review 07: Section 30.2.2 minimum in each direction, then 0.1 psf rounded away from zero (never down)
     result[zoneKey as 'zone1' | 'zone2' | 'zone3'] = {
-      positive: Math.round(positivePressure * 10) / 10,
-      negative: Math.round(negativePressure * 10) / 10,
+      positive: roundDemand(Math.max(positivePressure, MIN_CC_DESIGN_PRESSURE_PSF)),
+      negative: roundDemand(Math.min(negativePressure, -MIN_CC_DESIGN_PRESSURE_PSF)),
     };
   });
 

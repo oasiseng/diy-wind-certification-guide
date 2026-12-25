@@ -1,6 +1,17 @@
 import jsPDF from 'jspdf';
 import { ProjectReport } from '@oasis/asce7-calculator';
 
+/**
+ * Format a signed pressure for print. Engine values are already signed
+ * (negative = suction), so the sign is taken from the number and printed once.
+ * (Review 07: the previous template prefixed "-" to an already negative value
+ * and printed "--75.8".)
+ */
+function signedPsf(value: number): string {
+  const magnitude = Math.abs(value).toFixed(1);
+  return value < 0 ? `-${magnitude}` : `+${magnitude}`;
+}
+
 export function generatePdfReport(report: ProjectReport): void {
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -110,10 +121,16 @@ export function generatePdfReport(report: ProjectReport): void {
 
   doc.setFontSize(9);
   doc.setFont('helvetica', 'normal');
+  // Print the county as entered; add "County" and the state only when the
+  // entry does not already carry them ("Miami-Dade County, FL County, FL").
+  const countyText = String(p.county).trim();
+  const countyLabel = /county/i.test(countyText) ? countyText : `${countyText} County`;
+  const locationLabel = countyText.includes(',') ? countyLabel : `${countyLabel}, ${p.state}`;
   const projectLines = [
     `Project: ${p.projectName}`,
     `Address: ${p.address}`,
-    `Location: ${p.county} County, ${p.state}${p.isHVHZ ? ' (HVHZ)' : ''}`,
+    // p.isHVHZ is the RESOLVED status from the engine (county and selection), not the checkbox.
+    `Location: ${locationLabel}${p.isHVHZ ? ' (HVHZ)' : ''}`,
     `Date: ${new Date(report.calculatedAt).toLocaleDateString()}`,
   ];
   projectLines.forEach((line) => {
@@ -166,7 +183,7 @@ export function generatePdfReport(report: ProjectReport): void {
   // ============================================================
   // CALCULATION FACTORS TABLE
   // ============================================================
-  checkPageBreak(140);
+  checkPageBreak(154);
   doc.setFontSize(11);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(...colors.dark);
@@ -176,10 +193,11 @@ export function generatePdfReport(report: ProjectReport): void {
   doc.setFontSize(8);
   const factors = [
     ['Kd (Wind Directionality)', cf.kd.toFixed(2)],
-    ['Kz (Velocity Pressure Exposure)', cf.kzRoof.toFixed(2)],
+    ['Kz (Velocity Pressure Exposure)', cf.kzRoof.toFixed(3)],
     ['Kzt (Topographic Factor)', cf.kzt.toFixed(2)],
     ['Ke (Ground Elevation Factor)', cf.ke.toFixed(2)],
-    ['qh (Velocity Pressure at Roof)', `${cf.qh.toFixed(1)} psf`],
+    ['qh (ASCE 7-22 Eq. 26.10-1, Kd excluded)', `${(cf.qhExcludingKd ?? cf.qh / cf.kd).toFixed(2)} psf`],
+    ['qh x Kd (used in Eq. 30.3-1)', `${cf.qh.toFixed(2)} psf`],
     ['GCpi (Internal Pressure Coeff.)', `+/-${cf.gcpiPositive.toFixed(2)}`],
     ['Zone End Width (a)', `${cf.zoneEndWidth.toFixed(1)} ft`],
   ];
@@ -210,11 +228,23 @@ export function generatePdfReport(report: ProjectReport): void {
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(...colors.dark);
   doc.text('Opening Schedule \u2014 C&C Design Pressures', margin, yPos);
-  yPos += 16;
+  yPos += 12;
+
+  // State the basis next to the numbers. Product approvals normally list ASD
+  // design pressures; DP columns here are strength level.
+  doc.setFontSize(8);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(100, 100, 100);
+  doc.text(
+    'DP = strength-level (LRFD) pressure from the ultimate wind speed. ASD = 0.6 x DP. Compare a product rating on the same basis.',
+    margin,
+    yPos
+  );
+  yPos += 14;
 
   doc.setFontSize(7);
-  const colW = [35, 50, 55, 40, 30, 50, 50, 55, 55];
-  const headers = ['Mark', 'Type', 'Size', 'Area(sf)', 'Zone', '+DP(psf)', '-DP(psf)', 'FL#', 'NOA#'];
+  const colW = [35, 50, 55, 40, 30, 50, 50, 45, 45, 55, 55];
+  const headers = ['Mark', 'Type', 'Size', 'Area(sf)', 'Zone', '+DP(psf)', '-DP(psf)', '+ASD', '-ASD', 'FL#', 'NOA#'];
 
   drawTableRow(headers.map((h, i) => ({ text: h, width: colW[i] })), false, true);
 
@@ -237,9 +267,11 @@ export function generatePdfReport(report: ProjectReport): void {
       `${o.widthInches}"x${o.heightInches}"`,
       r.effectiveWindArea.toFixed(1),
       `Zone ${o.zone}`,
-      `+${r.designPressurePositive.toFixed(1)}`,
+      signedPsf(r.designPressurePositive),
       // stored as a negative number: print it once, with its own sign
-      r.designPressureNegative.toFixed(1),
+      signedPsf(r.designPressureNegative),
+      signedPsf(r.designPressurePositiveASD ?? 0.6 * r.designPressurePositive),
+      signedPsf(r.designPressureNegativeASD ?? 0.6 * r.designPressureNegative),
       o.flApproval || '-',
       o.noaNumber || '-',
     ];
@@ -272,8 +304,8 @@ export function generatePdfReport(report: ProjectReport): void {
     doc.setFontSize(8);
     drawTableRow([
       { text: 'Zone', width: roofColW[0] },
-      { text: '+DP (psf)', width: roofColW[1] },
-      { text: '-DP (psf)', width: roofColW[2] },
+      { text: '+DP (psf, strength)', width: roofColW[1] },
+      { text: '-DP (psf, strength)', width: roofColW[2] },
     ], false, true);
 
     // Where each zone is depends on the roof type (ASCE 7-22 Figs. 30.3-2A to 2F): Zone 3 is the corners of a
@@ -296,8 +328,8 @@ export function generatePdfReport(report: ProjectReport): void {
       // Uplift is stored as a negative number: print it once, with its own sign.
       drawTableRow([
         { text: z.data ? z.label : `${z.label}: not on this roof`, width: roofColW[0] },
-        { text: z.data ? `+${z.data.positive.toFixed(1)}` : 'n/a', width: roofColW[1] },
-        { text: z.data ? z.data.negative.toFixed(1) : 'n/a', width: roofColW[2] },
+        { text: z.data ? signedPsf(z.data.positive) : 'n/a', width: roofColW[1] },
+        { text: z.data ? signedPsf(z.data.negative) : 'n/a', width: roofColW[2] },
       ]);
     });
     yPos += 8;

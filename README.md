@@ -2,7 +2,7 @@
 
 **The #1 open-source wind load calculation tool for the United States.**
 
-Free ASCE 7-22 wind pressure calculator for windows, doors, and roof components — covering 19 coastal states. No paywall. No signup. Just accurate engineering numbers.
+Free ASCE 7-22 wind pressure calculator for windows, doors, and roof components — for Florida counties, with project reports for 19 coastal states. No paywall. No signup. Just accurate engineering numbers.
 
 [Live Calculator](https://windcalculations.com) | [API Docs](./openapi.yaml) | [LLM Integration](./AGENTS.md) | [Oasis Engineering](https://oasisengineering.com)
 
@@ -94,7 +94,7 @@ const result = calculate({
 });
 
 console.log(result.input.ultimateWindSpeed); // 170 (adjusted)
-console.log(result.criticalPressure);        // { positive: 54.2, negative: -81.0 }
+console.log(result.criticalPressure);        // { positive: 60.3, negative: 78.8 }
 
 // Full project report with multiple openings + roof
 const report = generateReport({
@@ -127,8 +127,8 @@ console.log(report.roofZonesAbsent);       // [] here. On a roof too narrow for 
 
 | Formula | Description |
 |---------|-------------|
-| `qh = 0.00256 × Kz × Kzt × Kd × Ke × V²` | Velocity pressure at roof height |
-| `p = qh × [(GCp) ± (GCpi)]` | Design wind pressure |
+| `qh = 0.00256 × Kz × Kzt × Ke × V²` | Velocity pressure at roof height (Eq. 26.10-1) |
+| `p = qh × Kd × [(GCp) − (±GCpi)]` | Design wind pressure (Eq. 30.3-1), at least 16 psf either way |
 | `F = p × A` | Wind load (force) on component |
 
 ### HVHZ Overrides (FBC 2023 Section 1620)
