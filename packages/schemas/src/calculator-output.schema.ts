@@ -13,10 +13,14 @@ export const calculatorOutputSchema = {
   type: 'object',
   required: [
     'input',
+    'enteredInput',
     'intermediate',
     'zone4',
     'zone5',
     'criticalPressure',
+    'criticalPressureASD',
+    'pressureBasis',
+    'loadArea',
     'asce7Version',
     'floridaBuildingCodeVersion',
     'calculatedAt',
@@ -26,7 +30,7 @@ export const calculatorOutputSchema = {
   properties: {
     input: {
       type: 'object',
-      description: 'Snapshot of the input parameters used for this calculation. Stored for record-keeping and audit trail purposes.',
+      description: 'Parameters actually USED for this calculation. Where Florida Building Code HVHZ provisions apply, ultimateWindSpeed, exposureCategory and isHVHZ are the adjusted values, not the request. The request as received is in enteredInput.',
       required: [
         'county',
         'isHVHZ',
@@ -69,7 +73,11 @@ export const calculatorOutputSchema = {
         },
         effectiveWindArea: {
           type: 'number',
-          description: 'Effective wind area in square feet',
+          description: 'Effective wind area in square feet (selects GCp)',
+        },
+        tributaryArea: {
+          type: 'number',
+          description: 'Tributary (loaded) area in square feet, if given',
         },
         topographicFactor: {
           type: 'number',
@@ -87,6 +95,11 @@ export const calculatorOutputSchema = {
       },
     },
 
+    enteredInput: {
+      type: 'object',
+      description: 'The request exactly as received, before HVHZ adjustments and defaults. Compare with input to see what was changed.',
+    },
+
     intermediate: {
       type: 'object',
       description:
@@ -94,6 +107,7 @@ export const calculatorOutputSchema = {
       required: [
         'zoneEndWidth',
         'velocityPressure',
+        'velocityPressureExcludingKd',
         'exposureCoefficient',
         'directionalityFactor',
         'groundElevationFactor',
@@ -102,19 +116,25 @@ export const calculatorOutputSchema = {
         zoneEndWidth: {
           type: 'number',
           description:
-            'Zone end width "a" in feet. Per ASCE 7-22 Section 30.3: a = min(0.1 × least horizontal dimension, 0.4 × mean roof height) but not less than 4% of least dimension or 3 feet. Used to define the width of the end zone (Zone 5) along the edges and corners of the building.',
+            'Zone end width "a" in feet. Per the notes of ASCE 7-22 Figure 30.3-1: a = min(0.1 × least horizontal dimension, 0.4 × mean roof height) but not less than 4% of least dimension or 3 feet. Used to define the width of the end zone (Zone 5) along the edges and corners of the building.',
         },
 
         velocityPressure: {
           type: 'number',
           description:
-            'Velocity pressure (qh) in pounds per square foot at mean roof height. Calculated as qh = 0.00256 × Kz × Kzt × Kd × Ke × V² per ASCE 7-22 Section 26.10. This is the base pressure used to determine all component pressures.',
+            'Velocity pressure at mean roof height MULTIPLIED BY Kd (qh × Kd), psf, shown to 0.01. Equals 0.00256 × Kz × Kzt × Kd × Ke × V². ASCE 7-22 Eq. 26.10-1 defines qh without Kd and applies Kd in Eq. 30.3-1; see velocityPressureExcludingKd for qh as the standard defines it. Strength level.',
+        },
+
+        velocityPressureExcludingKd: {
+          type: 'number',
+          description:
+            'qh as defined by ASCE 7-22 Eq. 26.10-1: 0.00256 × Kz × Kzt × Ke × V² (Kd not included), psf, shown to 0.01.',
         },
 
         exposureCoefficient: {
           type: 'number',
           description:
-            'Exposure coefficient (Kz) at mean roof height. Depends on exposure category (B/C/D) per ASCE 7-22 Table 26.8-1. Accounts for how wind speed varies with height based on terrain roughness. Higher values for less obstructed terrain.',
+            'Exposure coefficient (Kz) at mean roof height. Depends on exposure category (B/C/D) and height per ASCE 7-22 Table 26.10-1, linearly interpolated and shown to 4 decimals. Accounts for how wind speed varies with height based on terrain roughness. Higher values for less obstructed terrain.',
         },
 
         directionalityFactor: {
@@ -126,7 +146,7 @@ export const calculatorOutputSchema = {
         groundElevationFactor: {
           type: 'number',
           description:
-            'Ground elevation factor (Ke). Per ASCE 7-22 Section 26.9. Accounts for elevation above sea level. Used in standard calculations. Value of 1.0 for elevations below 2,000 feet; increases slightly at higher elevations.',
+            'Ground elevation factor (Ke). Per ASCE 7-22 Section 26.9. Accounts for reduced air density above sea level. 1.0 at sea level and permitted to be taken as 1.0 at all elevations; it is less than 1.0 at higher elevations. This endpoint always uses 1.0.',
         },
       },
     },
@@ -135,35 +155,45 @@ export const calculatorOutputSchema = {
       type: 'object',
       description:
         'Wind pressures and loads for Zone 4 (interior zone). This is the pressure on internal or middle portions of the building facade, away from edges and corners. Zone 4 typically experiences lower suction than Zone 5.',
-      required: ['positive', 'negative', 'loads'],
+      required: ['positive', 'negative', 'asd', 'loads'],
       properties: {
         positive: {
           type: 'number',
           description:
-            'Zone 4 positive (inward) pressure in pounds per square foot (psf). This is the inward pressure that tends to push on the building surface. Used for design of windows, doors, and cladding on the windward side.',
+            'Zone 4 positive (inward) pressure in psf. STRENGTH LEVEL (from the ultimate wind speed), rounded away from zero to 0.1 psf, not less than 16 psf (ASCE 7-22 Section 30.2.2). Not an ASD pressure: see asd.',
         },
 
         negative: {
           type: 'number',
           description:
-            'Zone 4 negative (outward/suction) pressure in pounds per square foot (psf). This is the outward suction that tends to pull on the building surface. Used for design of windows, doors, and cladding on the leeward side and roof edges.',
+            'Zone 4 negative (outward/suction) pressure in psf, SIGNED (a negative number). STRENGTH LEVEL, rounded away from zero to 0.1 psf, magnitude not less than 16 psf. Not an ASD pressure: see asd.',
+        },
+
+        asd: {
+          type: 'object',
+          description:
+            'The same zone pressures on an allowable-stress (ASD) basis: 0.6 × strength level, rounded away from zero. negative is signed.',
+          properties: {
+            positive: { type: 'number', description: 'ASD positive pressure in psf' },
+            negative: { type: 'number', description: 'ASD negative (suction) pressure in psf, signed' },
+          },
         },
 
         loads: {
           type: 'object',
           description:
-            'Actual wind loads in pounds-force (lbf) for Zone 4, calculated as pressure × effective wind area. These are the total forces that components must resist.',
+            'Wind loads in pounds-force (lbf) for Zone 4: strength-level pressure × loadArea. loadArea is the tributary area if one was given, otherwise the effective wind area; it is the total force only when that area is the whole loaded area of the component.',
           properties: {
             positive: {
               type: 'number',
               description:
-                'Zone 4 positive load in pounds-force (lbf). Calculated as positive pressure × effective wind area. Total inward force the component must resist.',
+                'Zone 4 positive load in lbf: positive pressure × loadArea.',
             },
 
             negative: {
               type: 'number',
               description:
-                'Zone 4 negative load in pounds-force (lbf). Calculated as negative pressure × effective wind area. Total outward suction force the component must resist.',
+                'Zone 4 negative load in lbf (signed): negative pressure × loadArea.',
             },
           },
         },
@@ -174,18 +204,28 @@ export const calculatorOutputSchema = {
       type: 'object',
       description:
         'Wind pressures and loads for Zone 5 (corner/edge zone). This is the pressure on areas within distance "a" (zone end width) from corners and edges. Zone 5 typically experiences higher suction than Zone 4 due to flow separation effects.',
-      required: ['positive', 'negative', 'loads'],
+      required: ['positive', 'negative', 'asd', 'loads'],
       properties: {
         positive: {
           type: 'number',
           description:
-            'Zone 5 positive (inward) pressure in pounds per square foot (psf). Inward pressure near building edges and corners.',
+            'Zone 5 positive (inward) pressure in psf, strength level, rounded away from zero. Inward pressure near building edges and corners.',
         },
 
         negative: {
           type: 'number',
           description:
-            'Zone 5 negative (outward/suction) pressure in pounds per square foot (psf). Outward suction near building edges and corners, typically higher than Zone 4.',
+            'Zone 5 negative (outward/suction) pressure in psf, SIGNED, strength level, rounded away from zero. Outward suction near building edges and corners, typically higher than Zone 4.',
+        },
+
+        asd: {
+          type: 'object',
+          description:
+            'The same zone pressures on an allowable-stress (ASD) basis: 0.6 × strength level, rounded away from zero. negative is signed.',
+          properties: {
+            positive: { type: 'number', description: 'ASD positive pressure in psf' },
+            negative: { type: 'number', description: 'ASD negative (suction) pressure in psf, signed' },
+          },
         },
 
         loads: {
@@ -211,21 +251,45 @@ export const calculatorOutputSchema = {
     criticalPressure: {
       type: 'object',
       description:
-        'Critical design pressures for product selection. These are the maximum pressures across all zones that the product must meet or exceed. Products selected for the component must have ratings at least equal to these critical values.',
+        'Critical STRENGTH-LEVEL pressures: the maximum across all zones. Compare with a product rating only on the same basis: ratings stated as ASD design pressures (the usual basis of Florida Product Approval and NOA ratings) compare with criticalPressureASD. Note the sign convention: negative here is a MAGNITUDE (positive number), while zone4.negative and zone5.negative are signed.',
       required: ['positive', 'negative'],
       properties: {
         positive: {
           type: 'number',
           description:
-            'Maximum positive (inward) pressure in psf across all zones. The product must have a positive pressure rating >= this value to pass design.',
+            'Maximum positive (inward) pressure in psf across all zones, strength level.',
         },
 
         negative: {
           type: 'number',
           description:
-            'Maximum negative (suction/outward) pressure magnitude in psf across all zones. The product must have a negative pressure rating >= this value to pass design.',
+            'Maximum negative (suction/outward) pressure MAGNITUDE in psf across all zones, strength level (a positive number).',
         },
       },
+    },
+
+    criticalPressureASD: {
+      type: 'object',
+      description:
+        'criticalPressure on an allowable-stress (ASD) basis: 0.6 × strength level, rounded away from zero. negative is a magnitude.',
+      required: ['positive', 'negative'],
+      properties: {
+        positive: { type: 'number', description: 'Maximum positive pressure in psf, ASD' },
+        negative: { type: 'number', description: 'Maximum suction magnitude in psf, ASD' },
+      },
+    },
+
+    pressureBasis: {
+      type: 'string',
+      enum: ['strength'],
+      description:
+        'Basis of every pressure in this response other than the explicit ASD fields: strength level (LRFD), from the ultimate wind speed.',
+    },
+
+    loadArea: {
+      type: 'number',
+      description:
+        'Area in square feet used to compute loads: tributaryArea if given, otherwise effectiveWindArea.',
     },
 
     asce7Version: {
@@ -268,8 +332,22 @@ export const calculatorOutputSchema = {
   },
 
   examples: [
+    // Actual output of calculate() for the request shown in enteredInput (calculatedAt fixed).
     {
       input: {
+        county: 'Broward',
+        isHVHZ: true,
+        ultimateWindSpeed: 170,
+        exposureCategory: 'C',
+        meanRoofHeight: 20,
+        buildingLength: 60,
+        buildingWidth: 40,
+        effectiveWindArea: 24,
+        topographicFactor: 1.0,
+        riskCategory: 2,
+        address: '123 Main St, Fort Lauderdale, FL 33301',
+      },
+      enteredInput: {
         county: 'Broward',
         isHVHZ: true,
         ultimateWindSpeed: 140,
@@ -283,38 +361,38 @@ export const calculatorOutputSchema = {
         address: '123 Main St, Fort Lauderdale, FL 33301',
       },
       intermediate: {
-        zoneEndWidth: 8,
-        velocityPressure: 52.3,
-        exposureCoefficient: 0.95,
+        zoneEndWidth: 4,
+        velocityPressure: 56.6,
+        velocityPressureExcludingKd: 66.59,
+        exposureCoefficient: 0.9,
         directionalityFactor: 0.85,
         groundElevationFactor: 1.0,
       },
       zone4: {
-        positive: 28.6,
-        negative: -42.9,
-        loads: {
-          positive: 686.4,
-          negative: -1029.6,
-        },
+        positive: 63,
+        negative: -68.7,
+        asd: { positive: 37.8, negative: -41.2 },
+        loads: { positive: 1512, negative: -1648.8 },
       },
       zone5: {
-        positive: 31.5,
-        negative: -50.2,
-        loads: {
-          positive: 756,
-          negative: -1204.8,
-        },
+        positive: 63,
+        negative: -81.9,
+        asd: { positive: 37.8, negative: -49.1 },
+        loads: { positive: 1512, negative: -1965.6 },
       },
-      criticalPressure: {
-        positive: 31.5,
-        negative: 50.2,
-      },
+      criticalPressure: { positive: 63, negative: 81.9 },
+      criticalPressureASD: { positive: 37.8, negative: 49.1 },
+      pressureBasis: 'strength',
+      loadArea: 24,
       asce7Version: '7-22',
       floridaBuildingCodeVersion: '2023 FBC',
-      calculatedAt: '2024-03-15T14:30:00Z',
+      calculatedAt: '2024-03-15T14:30:00.000Z',
       warnings: [
-        'Building is in HVHZ - ensure products have NOA (Notice of Acceptance) approval',
-        'High wind speed (140 mph) - verify ultimate wind speed from current ASCE 7-22 Figure 26.5-1 and HVHZ map',
+        'HVHZ Override: Wind speed increased from 140 mph to 170 mph per FBC 2023 Section 1620.2 (Broward County, Risk Category 2).',
+        'HVHZ Override: Exposure category changed from B to C per FBC 2023 Section 1620.3 (Broward County).',
+        'HVHZ Location: Broward County is a High-Velocity Hurricane Zone. FBC 2023 Section 1620.2. Broward County HVHZ rules apply. Products must meet Miami-Dade NOA or Florida Product Approval with HVHZ compliance. DIY submissions may require sealed engineering.',
+        'High wind speed region (170 mph). Ensure all products are rated for hurricane-force winds.',
+        'High suction pressure (81.9 psf, strength level). Zone 5 (corners) is the governing case. Verify product ratings carefully.',
       ],
     },
   ],

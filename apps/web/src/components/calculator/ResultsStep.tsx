@@ -115,7 +115,7 @@ export function ResultsStep({ formData, onCalculationComplete, onBack }: Results
 
           {/* Critical Pressure Summary */}
           <div className="bg-yellow-50 border-2 border-yellow-400 rounded-lg p-4">
-            <h3 className="font-bold text-yellow-900 mb-3">Critical Pressure Summary</h3>
+            <h3 className="font-bold text-yellow-900 mb-3">Critical Pressure Summary (strength level)</h3>
             <p className="text-yellow-800 text-sm mb-3">
               Your product must be rated for at least:
             </p>
@@ -135,6 +135,12 @@ export function ResultsStep({ formData, onCalculationComplete, onBack }: Results
                 <div className="text-xs text-gray-600">psf (outward/suction)</div>
               </div>
             </div>
+            <p className="text-yellow-800 text-xs mt-3">
+              On an allowable-stress (ASD) basis, 0.6 × strength level: +
+              {result.criticalPressureASD.positive.toFixed(1)} / -
+              {result.criticalPressureASD.negative.toFixed(1)} psf. Compare a product rating on the
+              basis stated in its approval document.
+            </p>
           </div>
 
           {/* Zone Pressures */}
@@ -213,7 +219,7 @@ export function ResultsStep({ formData, onCalculationComplete, onBack }: Results
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-gray-700">qh (Velocity Pressure):</span>
+                  <span className="text-gray-700">qh × Kd (Velocity Pressure):</span>
                   <span className="text-gray-900 font-semibold">
                     {result.intermediate.velocityPressure.toFixed(2)} psf
                   </span>

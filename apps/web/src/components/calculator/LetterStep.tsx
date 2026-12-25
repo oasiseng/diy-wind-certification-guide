@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { jsPDF } from 'jspdf';
 import type { CalculatorOutput, ProductComparison } from '@oasis/asce7-calculator';
+import { describeWindSpeedBasis } from '@/lib/wind-inputs';
 
 interface LetterStepProps {
   formData: any;
@@ -21,6 +22,20 @@ export function LetterStep({
 }: LetterStepProps) {
   const [disclaimerAccepted, setDisclaimerAccepted] = useState(false);
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
+
+  // Review 06: the letter now states the Risk Category and what the wind
+  // speed is based on (FBC Section 1620.2 in the HVHZ, otherwise the value
+  // the applicant entered and its stated source).
+  const riskCategoryLabel =
+    ['I', 'II', 'III', 'IV'][(calculationResult.input.riskCategory ?? 2) - 1] ?? '';
+  const windSpeedBasis = describeWindSpeedBasis({
+    county: calculationResult.input.county,
+    isHVHZ: calculationResult.input.isHVHZ,
+    riskCategory: calculationResult.input.riskCategory ?? 2,
+    windSpeedUsed: calculationResult.input.ultimateWindSpeed,
+    windSpeedEntered: formData.ultimateWindSpeed,
+    windSpeedSource: formData.windSpeedSource ?? '',
+  });
 
   const handleValidation = () => {
     const errors: Record<string, string> = {};
@@ -94,6 +109,8 @@ export function LetterStep({
     doc.setFontSize(9);
     const calcParams = [
       `Ultimate Wind Speed: ${calculationResult.input.ultimateWindSpeed} mph`,
+      ...(doc.splitTextToSize(`Wind Speed Basis: ${windSpeedBasis}`, maxWidth) as string[]),
+      `Risk Category: ${riskCategoryLabel}`,
       `Exposure Category: ${calculationResult.input.exposureCategory}`,
       `Mean Roof Height: ${calculationResult.input.meanRoofHeight} ft`,
       `Building Dimensions: ${calculationResult.input.buildingLength} ft × ${calculationResult.input.buildingWidth} ft`,
@@ -113,7 +130,7 @@ export function LetterStep({
     // Critical Pressures
     doc.setFont(undefined, 'bold');
     doc.setFontSize(10);
-    doc.text('Critical Design Pressures', leftMargin, yPos);
+    doc.text('Critical Design Pressures (strength level, from the ultimate wind speed)', leftMargin, yPos);
     yPos += 6;
 
     doc.setFont(undefined, 'normal');
@@ -302,6 +319,8 @@ export function LetterStep({
           <div className="font-bold mt-3">Calculation Parameters</div>
           <div className="text-xs space-y-1">
             <div>Ultimate Wind Speed: {calculationResult.input.ultimateWindSpeed} mph</div>
+            <div>Wind Speed Basis: {windSpeedBasis}</div>
+            <div>Risk Category: {riskCategoryLabel}</div>
             <div>Exposure Category: {calculationResult.input.exposureCategory}</div>
             <div>Mean Roof Height: {calculationResult.input.meanRoofHeight} ft</div>
             <div>
@@ -311,7 +330,7 @@ export function LetterStep({
             <div>Effective Wind Area: {calculationResult.input.effectiveWindArea} sq ft</div>
           </div>
 
-          <div className="font-bold mt-3">Critical Design Pressures</div>
+          <div className="font-bold mt-3">Critical Design Pressures (strength level)</div>
           <div className="text-xs space-y-1">
             <div>
               Positive (Inward): {calculationResult.criticalPressure.positive.toFixed(2)} psf

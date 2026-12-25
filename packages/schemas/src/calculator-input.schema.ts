@@ -26,7 +26,7 @@ export const calculatorInputSchema = {
     county: {
       type: 'string',
       description:
-        'Florida county name where the building is located. Examples: "Broward", "Miami-Dade", "Hillsborough", "Orange", "Palm Beach". This is used to determine applicable wind speed maps and HVHZ boundaries per ASCE 7-22 Figure 26.5-1 and Florida Administrative Code 62-6.002.',
+        'Florida county name where the building is located. Examples: "Broward", "Miami-Dade", "Hillsborough", "Orange", "Palm Beach". Miami-Dade and Broward are the High-Velocity Hurricane Zone (HVHZ): for those counties the Florida Building Code 2023 Section 1620.2 wind speed and Section 1620.3 exposure are applied automatically, whether or not isHVHZ is set. Enter the county name only (not a city).',
       minLength: 1,
       maxLength: 50,
       examples: ['Broward', 'Hillsborough', 'Miami-Dade'],
@@ -35,14 +35,14 @@ export const calculatorInputSchema = {
     isHVHZ: {
       type: 'boolean',
       description:
-        'Indicates whether the building location is within a High-Velocity Hurricane Zone (HVHZ). HVHZ areas in Florida are subject to higher wind speeds and stricter building requirements per Florida Administrative Code 62-6.002. Check the current HVHZ boundary map from your county or Florida Division of Emergency Management. HVHZ locations require special wind products with NOA (Notice of Acceptance) approval.',
+        'Indicates whether the building location is within a High-Velocity Hurricane Zone (HVHZ). The HVHZ consists of Miami-Dade and Broward counties (Florida Building Code 2023, Section 1620). Setting isHVHZ to true for any other county is rejected with a validation error; it never silently proceeds with the entered wind speed and exposure. Must be a JSON boolean.',
       examples: [true, false],
     },
 
     ultimateWindSpeed: {
       type: 'number',
       description:
-        'Ultimate wind speed (Vult) in miles per hour for the building location. This is obtained from ASCE 7-22 Figure 26.5-1 (Risk Category II locations) or adjusted for your risk category. For HVHZ locations in Florida, use the HVHZ map wind speeds (typically 140+ mph). For non-HVHZ locations, use the standard ASCE 7-22 Figure 26.5-1. The ultimate wind speed is the 700-year return period wind speed used for components and cladding design.',
+        'Ultimate wind speed (Vult) in miles per hour for the building location. This is obtained from ASCE 7-22 Figure 26.5-1 (Risk Category II locations) or adjusted for your risk category. In the HVHZ the Florida Building Code 2023 Section 1620.2 value is used when it is higher than the value entered (Miami-Dade 165/175/186/195 mph and Broward 156/170/180/185 mph for Risk Categories I/II/III/IV). This is a strength-level (ultimate) wind speed; all pressures returned are strength-level, not ASD.',
       minimum: 85,
       maximum: 300,
       examples: [140, 120, 115],
@@ -63,7 +63,7 @@ export const calculatorInputSchema = {
     meanRoofHeight: {
       type: 'number',
       description:
-        'Mean roof height in feet. This is the height to the eave (lower edge) of the roof or the average of the roof ridge heights. Measured from the lowest point of the building at grade to the eave or roof ridge. For pitched roofs, use the average height at the eave. For flat roofs, use the height to the roof edge. Minimum 5 feet, maximum 60 feet (Chapter 30 Part 1 low-rise limit). Used to determine velocity pressure (qh) per ASCE 7-22 Section 26.10.',
+        'Mean roof height h in feet above grade: the average of the eave height and the height of the highest point of the roof. For roof slopes of 10 degrees or less the eave height may be used. Do not enter the eave height for a steeper roof; that understates the velocity pressure. Minimum 5 feet, maximum 60 feet (Chapter 30 Part 1 low-rise limit). Used to determine velocity pressure (qh) per ASCE 7-22 Section 26.10.',
       minimum: 5,
       maximum: 60,
       examples: [20, 30, 45],
@@ -90,10 +90,19 @@ export const calculatorInputSchema = {
     effectiveWindArea: {
       type: 'number',
       description:
-        'Effective wind area in square feet for the component being analyzed. This is the product of the tributary width and height for the element. For doors, this is width × height. For windows, this is the glass area or frame opening area. For wall panels or roof areas, this is the area of the panel. Minimum 1 sq ft (small component), maximum 1000 sq ft (large panel or component). Used to convert pressure to actual wind loads in pounds-force.',
+        'Effective wind area in square feet for the component being analyzed. It is used ONLY to select the pressure coefficient GCp (smaller areas give higher pressures; values of 10 sq ft or less give the maximum). For a single door or window this is normally width × height. Minimum 1 sq ft, maximum 1000 sq ft. Loads in pounds-force use tributaryArea when it is given, otherwise this value.',
       minimum: 1,
       maximum: 1000,
       examples: [6, 24, 100],
+    },
+
+    tributaryArea: {
+      type: 'number',
+      description:
+        'Optional. Tributary (loaded) area in square feet used to convert pressure to force. Defaults to effectiveWindArea. Provide it whenever the two differ: for example when the effective wind area was entered conservatively small, is one leaf or panel of a larger assembly, or was increased by the span × span/3 rule.',
+      exclusiveMinimum: 0,
+      maximum: 5000,
+      examples: [20, 48, 96],
     },
 
     topographicFactor: {
@@ -110,11 +119,11 @@ export const calculatorInputSchema = {
       type: 'integer',
       enum: [1, 2, 3, 4],
       description:
-        'Risk category per ASCE 7-22 Table 1.5-1. Determines the importance factor (I) for the building. Default is 2 (residential buildings, office buildings, other buildings). ' +
+        'Risk category per ASCE 7-22 Table 1.5-1. No importance factor is applied: the risk category selects the wind speed map the user reads V from, and in the HVHZ it selects the Florida Building Code Section 1620.2 wind speed. Default is 2. ' +
         '- 1: Buildings with low hazard to human life (agricultural buildings, temporary structures). ' +
         '- 2: All buildings except those in categories 1, 3, or 4 (most residential and commercial buildings). ' +
-        '- 3: Buildings with substantial hazard to human life (assembly occupancies, schools, hospitals). ' +
-        '- 4: Buildings critical for emergency response (fire stations, emergency operations centers, power plants). ' +
+        '- 3: Buildings with substantial hazard to human life (for example large assembly occupancies and schools). ' +
+        '- 4: Essential facilities (for example hospitals with emergency treatment, fire stations, emergency operations centers). ' +
         'Default: 2 for typical residential buildings.',
       default: 2,
       examples: [1, 2, 3, 4],

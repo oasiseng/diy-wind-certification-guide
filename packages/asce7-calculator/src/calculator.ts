@@ -22,6 +22,9 @@
  *     buildingWidth: 50,
  *     effectiveWindArea: 20,
  *   });
+ *
+ * All pressures are strength-level (LRFD). ASD equivalents (0.6 ×) are
+ * reported in the `asd` / `criticalPressureASD` fields.
  */
 
 import type {
@@ -37,14 +40,39 @@ import {
   calculateVelocityPressure,
   calculateZoneEndWidth,
   getGCp,
-  calculateDesignPressure,
+  calculateDesignPressureRaw,
   calculateWindLoad,
+  roundDemand,
+  ASD_WIND_FACTOR,
   KD_COMPONENTS_CLADDING,
   KE_SEA_LEVEL,
+  MIN_CC_DESIGN_PRESSURE_PSF,
 } from './formulas';
 
-import { applyHVHZOverrides, isHVHZCounty } from './hvhz-overrides';
+import { applyHVHZOverrides, resolveCounty } from './hvhz-overrides';
 import { validateInput } from './validations';
+
+/** Build the reported pressures for one wall zone from unrounded values */
+function buildZone(
+  raw: { positive: number; negative: number },
+  loadArea: number
+): ZonePressure {
+  const positive = roundDemand(raw.positive);
+  const negative = roundDemand(raw.negative);
+  return {
+    positive,
+    negative,
+    asd: {
+      positive: roundDemand(ASD_WIND_FACTOR * raw.positive),
+      negative: roundDemand(ASD_WIND_FACTOR * raw.negative),
+    },
+    loads: {
+      // Reported pressure × area, so the printed numbers reconcile.
+      positive: calculateWindLoad(positive, loadArea),
+      negative: calculateWindLoad(negative, loadArea),
+    },
+  };
+}
 
 /**
  * Perform a complete ASCE 7-22 C&C wind pressure calculation.
@@ -54,7 +82,8 @@ import { validateInput } from './validations';
  * @throws Error if input validation fails
  */
 export function calculate(input: CalculatorInput): CalculatorOutput {
-  // 1. Validate inputs
+  // 1. Validate inputs (includes jurisdiction: the county must resolve to a
+  //    Florida county and the HVHZ flag must agree with it)
   const errors = validateInput(input);
   if (errors.length > 0) {
     const messages = errors.map((e) => `${e.field}: ${e.message}`).join('; ');
@@ -65,20 +94,28 @@ export function calculate(input: CalculatorInput): CalculatorOutput {
   const riskCategory = input.riskCategory ?? 2;
   const kzt = input.topographicFactor ?? 1.0;
 
-  // 2. Apply HVHZ overrides — auto-detect from county even if checkbox missed
+  // 2. Apply HVHZ overrides — decided by the RESOLVED county, never by the
+  //    checkbox alone. After validation the resolution is either 'hvhz' or
+  //    'florida-non-hvhz'.
   let windSpeed = input.ultimateWindSpeed;
   let exposure = input.exposureCategory;
 
-  const hvhzDetected = isHVHZCounty(input.county);
-  if (hvhzDetected && !input.isHVHZ) {
+  const jurisdiction = resolveCounty(input.county);
+  const hvhzApplies = jurisdiction.status === 'hvhz';
+  const canonicalCounty =
+    jurisdiction.status === 'hvhz' || jurisdiction.status === 'florida-non-hvhz'
+      ? jurisdiction.county
+      : input.county;
+
+  if (hvhzApplies && !input.isHVHZ) {
     warnings.push(
       `HVHZ Auto-Detected: ${input.county} is a High-Velocity Hurricane Zone. FBC 2023 overrides applied automatically.`
     );
   }
 
-  if (input.isHVHZ || hvhzDetected) {
+  if (hvhzApplies) {
     const overrides = applyHVHZOverrides(
-      input.county,
+      canonicalCounty,
       windSpeed,
       exposure,
       riskCategory
@@ -86,57 +123,74 @@ export function calculate(input: CalculatorInput): CalculatorOutput {
     windSpeed = overrides.windSpeed;
     exposure = overrides.exposureCategory;
     warnings.push(...overrides.warnings);
+  } else if (riskCategory !== 2) {
+    // Outside the HVHZ this package has no mapped wind speed: the value is
+    // whatever the caller entered. Each Risk Category has its own map, so
+    // say so instead of silently reusing a Risk Category II value.
+    warnings.push(
+      `Risk Category ${riskCategory}: the wind speed (${windSpeed} mph) is used exactly as entered. Outside the HVHZ each Risk Category has its own wind speed map (FBC 2023 Section 1609.3, Figures 1609.3(1)-(4)); confirm that ${windSpeed} mph was read for Risk Category ${riskCategory}, not Risk Category II.`
+    );
   }
 
-  // 3. Calculate exposure coefficient (Kz)
+  // 3. Exposure coefficient (unrounded)
   const kz = calculateKz(input.meanRoofHeight, exposure);
 
-  // 4. Calculate velocity pressure (qh)
-  const qh = calculateVelocityPressure(kz, kzt, windSpeed);
+  // 4. Velocity pressure × Kd (unrounded)
+  const qhKd = calculateVelocityPressure(kz, kzt, windSpeed);
 
-  // 5. Calculate zone end width (a)
+  // 5. Zone end width (a)
   const zoneEndWidth = calculateZoneEndWidth(
     input.buildingLength,
     input.buildingWidth,
     input.meanRoofHeight
   );
 
-  // 6. Get external pressure coefficients for each zone
+  // 6. External pressure coefficients for each zone (Figure 30.3-1)
   const gcpZone4 = getGCp(input.effectiveWindArea, 4);
   const gcpZone5 = getGCp(input.effectiveWindArea, 5);
 
-  // 7. Calculate design pressures
-  const pressureZone4 = calculateDesignPressure(qh, gcpZone4.positive, gcpZone4.negative);
-  const pressureZone5 = calculateDesignPressure(qh, gcpZone5.positive, gcpZone5.negative);
+  // 7. Design pressures (unrounded, Section 30.2.2 minimum applied)
+  const rawZone4 = calculateDesignPressureRaw(qhKd, gcpZone4.positive, gcpZone4.negative);
+  const rawZone5 = calculateDesignPressureRaw(qhKd, gcpZone5.positive, gcpZone5.negative);
 
-  // 8. Calculate wind loads (force)
-  const area = input.effectiveWindArea;
+  // 8. Wind loads (force) act on the tributary area, which defaults to the
+  //    effective wind area when not given separately.
+  const loadArea = input.tributaryArea ?? input.effectiveWindArea;
 
-  const zone4: ZonePressure = {
-    positive: pressureZone4.positive,
-    negative: pressureZone4.negative,
-    loads: {
-      positive: calculateWindLoad(pressureZone4.positive, area),
-      negative: calculateWindLoad(pressureZone4.negative, area),
-    },
-  };
+  const zone4 = buildZone(rawZone4, loadArea);
+  const zone5 = buildZone(rawZone5, loadArea);
 
-  const zone5: ZonePressure = {
-    positive: pressureZone5.positive,
-    negative: pressureZone5.negative,
-    loads: {
-      positive: calculateWindLoad(pressureZone5.positive, area),
-      negative: calculateWindLoad(pressureZone5.negative, area),
-    },
-  };
+  // 9. Critical pressures (worst case across zones). Negative is a magnitude.
+  const rawCriticalPositive = Math.max(rawZone4.positive, rawZone5.positive);
+  const rawCriticalNegative = Math.max(Math.abs(rawZone4.negative), Math.abs(rawZone5.negative));
 
-  // 9. Determine critical pressures (worst case across zones)
   const criticalPressure = {
-    positive: Math.max(zone4.positive, zone5.positive),
-    negative: Math.max(Math.abs(zone4.negative), Math.abs(zone5.negative)),
+    positive: roundDemand(rawCriticalPositive),
+    negative: roundDemand(rawCriticalNegative),
+  };
+  const criticalPressureASD = {
+    positive: roundDemand(ASD_WIND_FACTOR * rawCriticalPositive),
+    negative: roundDemand(ASD_WIND_FACTOR * rawCriticalNegative),
   };
 
-  // 10. Add advisory warnings
+  // 10. Advisory warnings
+  const minimumGoverned: string[] = [];
+  if (rawZone4.minimumGoverns.positive) minimumGoverned.push('Zone 4 positive');
+  if (rawZone4.minimumGoverns.negative) minimumGoverned.push('Zone 4 negative');
+  if (rawZone5.minimumGoverns.positive) minimumGoverned.push('Zone 5 positive');
+  if (rawZone5.minimumGoverns.negative) minimumGoverned.push('Zone 5 negative');
+  if (minimumGoverned.length > 0) {
+    warnings.push(
+      `Minimum design pressure governs: ASCE 7-22 Section 30.2.2 requires not less than ${MIN_CC_DESIGN_PRESSURE_PSF} psf in either direction. Applied to: ${minimumGoverned.join(', ')}.`
+    );
+  }
+
+  if (input.tributaryArea !== undefined && input.tributaryArea !== input.effectiveWindArea) {
+    warnings.push(
+      `Loads use the tributary area (${input.tributaryArea} sq ft); pressure coefficients use the effective wind area (${input.effectiveWindArea} sq ft).`
+    );
+  }
+
   if (kzt > 1.0) {
     warnings.push(
       `Topographic factor Kzt = ${kzt}. Per ASCE 7-22 Section 26.8, Kzt must be calculated using the procedure in Chapter 26 for buildings on hills, ridges, or escarpments. Verify that this value has been properly determined per Figure 26.8-1.`
@@ -149,9 +203,9 @@ export function calculate(input: CalculatorInput): CalculatorOutput {
     );
   }
 
-  if (Math.abs(criticalPressure.negative) > 80) {
+  if (criticalPressure.negative > 80) {
     warnings.push(
-      `High suction pressure (${criticalPressure.negative} psf). Zone 5 (corners) is the governing case. Verify product ratings carefully.`
+      `High suction pressure (${criticalPressure.negative} psf, strength level). Zone 5 (corners) is the governing case. Verify product ratings carefully.`
     );
   }
 
@@ -160,21 +214,28 @@ export function calculate(input: CalculatorInput): CalculatorOutput {
       ...input,
       topographicFactor: kzt,
       riskCategory,
-      // Return the ADJUSTED values actually used in calculation
+      // The ADJUSTED values actually used in the calculation
       ultimateWindSpeed: windSpeed,
       exposureCategory: exposure,
-      isHVHZ: input.isHVHZ || hvhzDetected,
+      // HVHZ is reported only when the county resolved to Broward/Miami-Dade
+      // and the Section 1620 values were applied.
+      isHVHZ: hvhzApplies,
     },
+    enteredInput: { ...input },
     intermediate: {
       zoneEndWidth,
-      velocityPressure: qh,
-      exposureCoefficient: kz,
+      velocityPressure: Math.round(qhKd * 100) / 100,
+      velocityPressureExcludingKd: Math.round((qhKd / KD_COMPONENTS_CLADDING) * 100) / 100,
+      exposureCoefficient: Math.round(kz * 10000) / 10000,
       directionalityFactor: KD_COMPONENTS_CLADDING,
       groundElevationFactor: KE_SEA_LEVEL,
     },
     zone4,
     zone5,
     criticalPressure,
+    criticalPressureASD,
+    pressureBasis: 'strength',
+    loadArea,
     asce7Version: '7-22',
     floridaBuildingCodeVersion: '2023 FBC',
     calculatedAt: new Date().toISOString(),
@@ -182,12 +243,26 @@ export function calculate(input: CalculatorInput): CalculatorOutput {
   };
 }
 
+/** Largest value that is ≤ x on a 0.1 grid; a deficit never displays as zero */
+function floorTenth(x: number): number {
+  return Math.floor(x * 10 + 1e-9) / 10;
+}
+
 /**
  * Compare a product's rated pressures against calculated requirements.
+ *
+ * The comparison uses the REPORTED demand, which is rounded away from zero, so
+ * a rating below the computed demand can never pass by rounding.
+ *
+ * Basis: demand from calculate() is strength-level. If the product states
+ * `ratingBasis: 'asd'` the rating is compared with the ASD demand
+ * (0.6 × strength level). If no basis is stated the strength-level demand is
+ * used (conservative) and a warning says so.
  *
  * @param calcOutput - Result from calculate()
  * @param product    - Product pressure ratings
  * @returns Detailed comparison with pass/fail for each zone
+ * @throws Error if a rating is not a usable number
  */
 export function compareProduct(
   calcOutput: CalculatorOutput,
@@ -195,32 +270,76 @@ export function compareProduct(
 ): ProductComparison {
   const warnings: string[] = [];
 
-  // Zone 4 comparison
-  const z4PosPass = product.ratedPositive >= calcOutput.zone4.positive;
-  const z4NegPass = product.ratedNegative >= Math.abs(calcOutput.zone4.negative);
+  // --- Validate ratings -------------------------------------------------
+  if (!Number.isFinite(product.ratedPositive) || product.ratedPositive <= 0) {
+    throw new Error(
+      'Invalid product rating: ratedPositive must be a positive number in psf.'
+    );
+  }
+  if (!Number.isFinite(product.ratedNegative) || product.ratedNegative === 0) {
+    throw new Error(
+      'Invalid product rating: ratedNegative must be a non-zero number in psf (enter the suction rating as a magnitude, e.g. 65).'
+    );
+  }
+  if (
+    product.ratingBasis !== undefined &&
+    product.ratingBasis !== 'asd' &&
+    product.ratingBasis !== 'strength'
+  ) {
+    throw new Error(`Invalid product rating: ratingBasis must be 'asd' or 'strength'.`);
+  }
 
-  // Zone 5 comparison (governing case)
-  const z5PosPass = product.ratedPositive >= calcOutput.zone5.positive;
-  const z5NegPass = product.ratedNegative >= Math.abs(calcOutput.zone5.negative);
+  const ratedPositive = product.ratedPositive;
+  const ratedNegative = Math.abs(product.ratedNegative);
+  if (product.ratedNegative < 0) {
+    warnings.push(
+      `Suction rating was entered as ${product.ratedNegative} psf and has been interpreted as a magnitude of ${ratedNegative} psf.`
+    );
+  }
+
+  // --- Demand on the comparison basis -------------------------------------
+  const basis: 'asd' | 'strength' = product.ratingBasis ?? 'strength';
+  const basisAssumed = product.ratingBasis === undefined;
+
+  const demand = (zone: ZonePressure): { positive: number; negative: number } => {
+    if (basis === 'strength') {
+      return { positive: zone.positive, negative: Math.abs(zone.negative) };
+    }
+    // ASD: prefer values computed from unrounded pressures by calculate()
+    const asd = zone.asd ?? {
+      positive: roundDemand(ASD_WIND_FACTOR * zone.positive),
+      negative: roundDemand(ASD_WIND_FACTOR * zone.negative),
+    };
+    return { positive: asd.positive, negative: Math.abs(asd.negative) };
+  };
+
+  const d4 = demand(calcOutput.zone4);
+  const d5 = demand(calcOutput.zone5);
+  const requiredPositive = Math.max(d4.positive, d5.positive);
+  const requiredNegative = Math.max(d4.negative, d5.negative);
+
+  // --- Zone comparisons ----------------------------------------------------
+  const z4PosPass = ratedPositive >= d4.positive;
+  const z4NegPass = ratedNegative >= d4.negative;
+  const z5PosPass = ratedPositive >= d5.positive;
+  const z5NegPass = ratedNegative >= d5.negative;
 
   const overallPass = z4PosPass && z4NegPass && z5PosPass && z5NegPass;
 
-  // Calculate margins
-  const marginPositive =
-    product.ratedPositive - calcOutput.criticalPressure.positive;
-  const marginNegative =
-    product.ratedNegative - Math.abs(calcOutput.criticalPressure.negative);
+  const marginPositive = ratedPositive - requiredPositive;
+  const marginNegative = ratedNegative - requiredNegative;
+  const basisLabel = basis === 'asd' ? 'ASD' : 'strength-level';
 
-  // Warnings
+  // --- Warnings ------------------------------------------------------------
   if (!overallPass) {
     if (!z5NegPass) {
       warnings.push(
-        `FAIL: Product suction rating (${product.ratedNegative} psf) does not meet Zone 5 requirement (${Math.abs(calcOutput.zone5.negative)} psf). Zone 5 (corners/edges) is the most critical location.`
+        `FAIL: Product suction rating (${ratedNegative} psf) does not meet Zone 5 requirement (${d5.negative} psf, ${basisLabel}). Zone 5 (corners/edges) is the most critical location.`
       );
     }
     if (!z5PosPass) {
       warnings.push(
-        `FAIL: Product positive rating (${product.ratedPositive} psf) does not meet Zone 5 requirement (${calcOutput.zone5.positive} psf).`
+        `FAIL: Product positive rating (${ratedPositive} psf) does not meet Zone 5 requirement (${d5.positive} psf, ${basisLabel}).`
       );
     }
     if (z5PosPass && z5NegPass && (!z4PosPass || !z4NegPass)) {
@@ -230,7 +349,13 @@ export function compareProduct(
     }
   } else {
     warnings.push(
-      `PASS: Product meets all required wind pressures. Margin: +${marginPositive.toFixed(1)} psf (positive), +${marginNegative.toFixed(1)} psf (negative).`
+      `PASS: Product meets all required wind pressures (${basisLabel} basis). Margin: +${floorTenth(marginPositive).toFixed(1)} psf (positive), +${floorTenth(marginNegative).toFixed(1)} psf (negative).`
+    );
+  }
+
+  if (basisAssumed) {
+    warnings.push(
+      `Rating basis not stated: the rating was compared with STRENGTH-LEVEL pressures (+${calcOutput.zone5.positive} / -${Math.abs(calcOutput.zone5.negative)} psf in Zone 5), which is conservative if the rating is an allowable-stress (ASD) design pressure, the usual basis of Florida Product Approval and NOA ratings. The ASD demand is 0.6 × these values. Set ratingBasis to 'asd' or 'strength' after confirming the basis on the approval document.`
     );
   }
 
@@ -244,9 +369,11 @@ export function compareProduct(
   return {
     product,
     requiredPressure: {
-      positive: calcOutput.criticalPressure.positive,
-      negative: Math.abs(calcOutput.criticalPressure.negative),
+      positive: requiredPositive,
+      negative: requiredNegative,
     },
+    basis,
+    basisAssumed,
     zone4: {
       positivePass: z4PosPass,
       negativePass: z4NegPass,
@@ -257,8 +384,8 @@ export function compareProduct(
     },
     overallPass,
     margin: {
-      positive: Math.round(marginPositive * 10) / 10,
-      negative: Math.round(marginNegative * 10) / 10,
+      positive: floorTenth(marginPositive),
+      negative: floorTenth(marginNegative),
     },
     warnings,
   };

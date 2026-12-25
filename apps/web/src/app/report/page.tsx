@@ -9,6 +9,7 @@ import {
   RoofType,
   ExposureCategory,
   RiskCategory,
+  isHVHZCounty,
 } from '@oasis/asce7-calculator';
 import { generatePdfReport } from '@/lib/generate-pdf-report';
 
@@ -57,7 +58,8 @@ export default function ReportPage() {
     state: 'FL',
     county: '',
     isHVHZ: false,
-    ultimateWindSpeed: 130,
+    // Review 06: no pre-filled wind speed (was 130). NaN = not entered.
+    ultimateWindSpeed: NaN,
     exposureCategory: 'C',
     meanRoofHeight: 15,
     buildingLength: 40,
@@ -85,10 +87,14 @@ export default function ReportPage() {
         ? parseInt(value) as RiskCategory
         : value;
 
-    setFormData((prev) => ({
-      ...prev,
-      [field]: newValue,
-    }));
+    setFormData((prev) => {
+      const next = { ...prev, [field]: newValue };
+      // The HVHZ box follows the county and state, so a tick left from an earlier county does not block the next one
+      if (field === 'county' || field === 'state') {
+        next.isHVHZ = isHVHZCounty(next.county, next.state);
+      }
+      return next;
+    });
   };
 
   const handleOpeningChange = (
@@ -176,7 +182,8 @@ export default function ReportPage() {
     if (!formData.projectName.trim()) newErrors.projectName = 'Project name is required';
     if (!formData.address.trim()) newErrors.address = 'Address is required';
     if (!formData.county.trim()) newErrors.county = 'County is required';
-    if (!Number.isFinite(formData.ultimateWindSpeed) || formData.ultimateWindSpeed < 85 || formData.ultimateWindSpeed > 300) newErrors.ultimateWindSpeed = 'Wind speed must be between 85 and 300 mph';
+    if (!Number.isFinite(formData.ultimateWindSpeed)) newErrors.ultimateWindSpeed = 'Enter the design wind speed for this address and Risk Category. There is no default.';
+    else if (formData.ultimateWindSpeed < 85 || formData.ultimateWindSpeed > 300) newErrors.ultimateWindSpeed = 'Wind speed must be between 85 and 300 mph';
     if (!Number.isFinite(formData.meanRoofHeight) || formData.meanRoofHeight < 5 || formData.meanRoofHeight > 60) newErrors.meanRoofHeight = 'Mean roof height must be between 5 and 60 ft';
     if (!Number.isFinite(formData.buildingLength) || formData.buildingLength < 5) newErrors.buildingLength = 'Building length must be at least 5 ft';
     if (!Number.isFinite(formData.buildingWidth) || formData.buildingWidth < 5) newErrors.buildingWidth = 'Building width must be at least 5 ft';
@@ -226,10 +233,15 @@ export default function ReportPage() {
       };
 
       const result = generateReport(input);
+      setErrors({});
       setReport(result);
     } catch (error) {
+      // Review 06: show the engine's reason (for example an unrecognised
+      // county, or HVHZ ticked for a county outside the HVHZ) instead of a
+      // generic alert, so the input can be corrected rather than retried.
       console.error('Calculation error:', error);
-      alert('Error generating report. Please check your inputs and try again.');
+      const message = error instanceof Error ? error.message : 'Error generating report. Please check your inputs and try again.';
+      setErrors({ form: message, ...(/county|HVHZ|High-Velocity/i.test(message) ? { county: message } : {}) });
     }
   };
 
@@ -336,7 +348,9 @@ export default function ReportPage() {
                       </span>
                     </label>
                     <p className="text-xs text-gray-500 mt-1 ml-8">
-                      Auto-detected for Miami-Dade and Broward counties. FBC 2023 overrides apply automatically.
+                      The HVHZ is Broward and Miami-Dade counties only. It is detected from the county name and
+                      FBC 2023 Section 1620 values are applied automatically; ticking this for any other county is
+                      rejected.
                     </p>
                   </div>
                 )}
@@ -347,13 +361,16 @@ export default function ReportPage() {
                   </label>
                   <input
                     type="number"
-                    value={formData.ultimateWindSpeed}
+                    value={Number.isFinite(formData.ultimateWindSpeed) ? formData.ultimateWindSpeed : ''}
                     onChange={(e) => handleInputChange(e, 'ultimateWindSpeed')}
-                    min="0"
+                    min="85"
+                    max="300"
+                    placeholder="Required, no default"
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                   />
                   <p className="text-xs text-gray-500 mt-1">
-                    Enter design wind speed from ASCE 7-22 maps
+                    Required. Enter the wind speed for this address and for the Risk Category selected below
+                    (ASCE 7 Hazard Tool or the adopted code map). Each Risk Category has its own map.
                   </p>
                   {errors.ultimateWindSpeed && (
                     <p className="text-red-600 text-sm mt-1">{errors.ultimateWindSpeed}</p>
@@ -707,6 +724,11 @@ export default function ReportPage() {
 
             {/* SECTION 4: CALCULATE BUTTON */}
             <div className="bg-white rounded-lg shadow-md p-8">
+              {errors.form && (
+                <p className="text-red-700 text-sm font-semibold mb-4" role="alert">
+                  {errors.form}
+                </p>
+              )}
               <button
                 onClick={handleCalculate}
                 className="w-full bg-blue-600 text-white px-8 py-4 rounded-lg hover:bg-blue-700 font-bold text-lg transition-colors transform hover:scale-105"
@@ -741,7 +763,7 @@ export default function ReportPage() {
                     { label: 'Kz (Exposure)', value: report.commonFactors.kzRoof },
                     { label: 'Kzt (Topographic)', value: report.commonFactors.kzt },
                     { label: 'Ke (Elevation)', value: report.commonFactors.ke },
-                    { label: 'qh (Velocity Press.)', value: `${report.commonFactors.qh.toFixed(2)} psf` },
+                    { label: 'qh x Kd (used in Eq. 30.3-1)', value: `${report.commonFactors.qh.toFixed(2)} psf` },
                     { label: 'GCpi (Pressure Coeff.)', value: report.commonFactors.gcpiPositive.toFixed(2) },
                     { label: 'Zone End Width a', value: `${report.commonFactors.zoneEndWidth.toFixed(1)} ft` },
                   ].map((item, idx) => (
@@ -767,8 +789,8 @@ export default function ReportPage() {
                         <th className="px-4 py-3 text-left font-semibold text-gray-700 border border-gray-300">Size</th>
                         <th className="px-4 py-3 text-center font-semibold text-gray-700 border border-gray-300">Area (sqft)</th>
                         <th className="px-4 py-3 text-center font-semibold text-gray-700 border border-gray-300">Zone</th>
-                        <th className="px-4 py-3 text-center font-semibold text-gray-700 border border-gray-300">+DP (psf)</th>
-                        <th className="px-4 py-3 text-center font-semibold text-gray-700 border border-gray-300">-DP (psf)</th>
+                        <th className="px-4 py-3 text-center font-semibold text-gray-700 border border-gray-300">+DP (psf, strength level)</th>
+                        <th className="px-4 py-3 text-center font-semibold text-gray-700 border border-gray-300">-DP (psf, strength level)</th>
                         <th className="px-4 py-3 text-left font-semibold text-gray-700 border border-gray-300">FL#</th>
                         <th className="px-4 py-3 text-left font-semibold text-gray-700 border border-gray-300">NOA#</th>
                       </tr>
@@ -816,10 +838,10 @@ export default function ReportPage() {
                         <tr className="bg-gray-100 border-b-2 border-gray-300">
                           <th className="px-4 py-3 text-left font-semibold text-gray-700 border border-gray-300">Zone</th>
                           <th className="px-4 py-3 text-center font-semibold text-gray-700 border border-gray-300">
-                            +DP (psf)
+                            +DP (psf, strength level)
                           </th>
                           <th className="px-4 py-3 text-center font-semibold text-gray-700 border border-gray-300">
-                            -DP (psf)
+                            -DP (psf, strength level)
                           </th>
                         </tr>
                       </thead>
