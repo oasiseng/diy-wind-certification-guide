@@ -29,9 +29,12 @@ export function CountyStep({ formData, onDataChange, onNext }: CountyStepProps) 
   }, [searchTerm, allCounties]);
 
   const handleCountySelect = (county: FloridaCounty) => {
+    // A wind speed belongs to the address it was looked up for, so another county starts without one
+    const changed = county.name !== formData.county;
     onDataChange({
       county: county.name,
       isHVHZ: county.isHVHZ,
+      ...(changed ? { ultimateWindSpeed: 0, windSpeedRiskCategory: null, windSpeedSource: '' } : {}),
     });
     setIsDropdownOpen(false);
     setSearchTerm('');

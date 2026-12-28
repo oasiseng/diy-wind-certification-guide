@@ -135,7 +135,7 @@ export async function generateCertificationPDF(data: LetterData): Promise<Uint8A
     ['Mean Roof Height', `${data.calculatorOutput.input.meanRoofHeight} ft`],
     ['Effective Wind Area', `${data.calculatorOutput.input.effectiveWindArea} ft²`],
     [
-      'Calculated Pressures',
+      'Calculated Pressures (strength level)',
       `+${data.calculatorOutput.criticalPressure.positive.toFixed(1)} / −${Math.abs(
         data.calculatorOutput.criticalPressure.negative
       ).toFixed(1)} psf`,
@@ -172,7 +172,7 @@ export async function generateCertificationPDF(data: LetterData): Promise<Uint8A
   doc.setFontSize(10);
   doc.setFont('Helvetica', 'normal');
 
-  const pressureComparisonText = `Based on ASCE 7-22 Chapter 30 calculations, the critical design pressures are +${data.calculatorOutput.criticalPressure.positive.toFixed(
+  const pressureComparisonText = `Based on ASCE 7-22 Chapter 30 calculations, the critical design pressures at strength level are +${data.calculatorOutput.criticalPressure.positive.toFixed(
     1
   )} psf (positive/inward) and −${Math.abs(
     data.calculatorOutput.criticalPressure.negative

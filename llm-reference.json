@@ -3,7 +3,7 @@
     "version": "1.0.0",
     "asce7": "7-22",
     "fbc": "2023",
-    "updated": "2025-03-15",
+    "updated": "2026-12-18",
     "platform": "ASCE 7-22 Wind Certification Calculator",
     "jurisdiction": "Florida (statewide, with HVHZ special rules)",
     "scope": "Components & Cladding (C&C) per ASCE 7-22 Chapter 30"
@@ -51,32 +51,32 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 50,
-          "description": "Florida county name (e.g., 'Broward', 'Miami-Dade', 'Hillsborough'). Used to determine HVHZ status and applicable wind speed maps per ASCE 7-22 Figure 26.5-1 and Florida Administrative Code 62-6.002.",
+          "description": "Florida county name (e.g., 'Broward', 'Miami-Dade', 'Hillsborough'). Used only to determine HVHZ status: the HVHZ is Broward and Miami-Dade counties (FBC 2023, Building, Section 202). The county does not give a wind speed outside the HVHZ. Enter the county name, not a city; unrecognized values are rejected.",
           "examples": ["Broward", "Miami-Dade", "Hillsborough", "Orange", "Palm Beach"]
         },
         "isHVHZ": {
           "type": "boolean",
-          "description": "High-Velocity Hurricane Zone status. HVHZ areas require higher wind speeds and NOA (Notice of Acceptance) product approvals per FBC 2023. Miami-Dade and Broward are entirely HVHZ. Check county HVHZ boundary maps.",
+          "description": "High-Velocity Hurricane Zone status. True only for Broward or Miami-Dade County: the HVHZ is Broward and Miami-Dade counties, each in its entirety, and nowhere else (FBC 2023, Building, Section 202). There are no HVHZ boundary maps and no partially-HVHZ counties; true with any other county is rejected. In the HVHZ the wind speed is set by FBC 2023 Section 1620.2, Exposure C applies unless D applies (Section 1620.3), and NOA (Notice of Acceptance) product approval is required.",
           "examples": [true, false]
         },
         "ultimateWindSpeed": {
           "type": "number",
           "minimum": 85,
           "maximum": 300,
-          "description": "Ultimate wind speed (Vult) in miles per hour. 700-year return period wind speed from ASCE 7-22 Figure 26.5-1 (standard areas) or HVHZ map (high-velocity areas). Typical ranges: HVHZ 140–150 mph, non-HVHZ 100–120 mph. Use ASCE Hazard Tool (hazards.atcouncil.org) to look up.",
+          "description": "Ultimate wind speed (Vult) in miles per hour. Site-specific value for the building's Risk Category (700-year return period for Risk Category II), read from FBC 2023 Figures 1609.3(1)-(4) or the ASCE 7 Hazard Tool (https://asce7hazardtool.online). There is no typical or county-wide value and no default. In the HVHZ it is fixed by FBC 2023 Section 1620.2: Miami-Dade 165/175/186/195 mph, Broward 156/170/180/185 mph for Risk Category I/II/III/IV; lower entries are raised to these.",
           "examples": [140, 120, 115, 130]
         },
         "exposureCategory": {
           "type": "string",
           "enum": ["B", "C", "D"],
-          "description": "Exposure category per ASCE 7-22 Section 26.7. Describes surrounding terrain and affects velocity pressure at height. B: urban/suburban/wooded (most common). C: open terrain with scattered obstructions. D: flat open water/coastal.",
+          "description": "Exposure category per ASCE 7-22 Section 26.7. Describes surrounding terrain and affects velocity pressure at height. B: urban/suburban/wooded, only where that roughness prevails upwind for the distance the code requires. C: applies wherever B or D do not (FBC 2023 Section 1609.4.3). D: flat open water/coastal. Do not default to B; B gives the lowest pressures. In the HVHZ: C unless D applies (FBC 2023 Section 1620.3).",
           "examples": ["B", "C", "D"]
         },
         "meanRoofHeight": {
           "type": "number",
           "minimum": 5,
           "maximum": 60,
-          "description": "Mean roof height in feet. Height to eave (for sloped roofs) or average ridge height. Measured from lowest grade point. Used to determine velocity pressure (qh) at height per ASCE 7-22 Section 26.10.",
+          "description": "Mean roof height in feet: the average of the eave height and the highest roof point, measured from grade. The eave height may be used for roof angles of 10 degrees or less (ASCE 7-22 Section 26.2). Used to determine velocity pressure (qh) at height per ASCE 7-22 Section 26.10.",
           "examples": [20, 30, 45, 25]
         },
         "buildingLength": {
@@ -97,8 +97,14 @@
           "type": "number",
           "minimum": 1,
           "maximum": 1000,
-          "description": "Effective wind area in square feet. For doors/windows: width × height. For panels: panel area. For roof areas: tributary area. Minimum 1 sq ft (small components), maximum 1000 sq ft (large panels). Determines component wind loads.",
+          "description": "Effective wind area in square feet. For doors/windows: width × height. For panels: panel area. For roof areas: tributary area. Minimum 1 sq ft (small components), maximum 1000 sq ft (large panels). Selects the pressure coefficient GCp.",
           "examples": [6, 24, 100, 36]
+        },
+        "tributaryArea": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 5000,
+          "description": "Optional. Tributary (loaded) area in square feet used only to convert pressure to force. Defaults to effectiveWindArea."
         },
         "topographicFactor": {
           "type": "number",
@@ -112,7 +118,7 @@
           "type": "integer",
           "enum": [1, 2, 3, 4],
           "default": 2,
-          "description": "Risk category per ASCE 7-22 Table 1.5-1. Determines importance factor (I). 1: low hazard (agriculture, temporary). 2: typical residential/commercial (default). 3: substantial hazard (schools, hospitals). 4: critical (fire stations, power plants).",
+          "description": "Risk category per ASCE 7-22 Table 1.5-1. Selects which wind speed map applies (FBC 2023 Figures 1609.3(1)-(4)); there is no importance factor for wind. Outside the HVHZ the API does NOT change the wind speed when this changes: supply the wind speed read for this Risk Category. 1: low hazard (agriculture, temporary). 2: typical residential/commercial (default). 3: substantial hazard (schools, hospitals). 4: critical (fire stations, power plants).",
           "examples": [1, 2, 3, 4]
         },
         "address": {
@@ -130,10 +136,14 @@
       "type": "object",
       "required": [
         "input",
+        "enteredInput",
         "intermediate",
         "zone4",
         "zone5",
         "criticalPressure",
+        "criticalPressureASD",
+        "pressureBasis",
+        "loadArea",
         "asce7Version",
         "floridaBuildingCodeVersion",
         "calculatedAt",
@@ -141,7 +151,11 @@
       ],
       "properties": {
         "input": {
-          "description": "Snapshot of input parameters for audit trail and verification.",
+          "description": "Parameters actually USED. In the HVHZ, wind speed, exposure and isHVHZ are the adjusted values, not the request.",
+          "type": "object"
+        },
+        "enteredInput": {
+          "description": "The request exactly as received, before any HVHZ adjustment or defaults.",
           "type": "object"
         },
         "intermediate": {
@@ -154,11 +168,15 @@
             },
             "velocityPressure": {
               "type": "number",
-              "description": "Velocity pressure (qh) in psf at mean roof height. Calculated as qh = 0.00256 × Kz × Kzt × Kd × Ke × V² per ASCE 7-22 Section 26.10. Base pressure for all component calculations."
+              "description": "Velocity pressure at mean roof height multiplied by Kd, in psf: qh × Kd = 0.00256 × Kz × Kzt × Kd × Ke × V². ASCE 7-22 Eq. 26.10-1 defines qh without Kd; see velocityPressureExcludingKd."
+            },
+            "velocityPressureExcludingKd": {
+              "type": "number",
+              "description": "qh as defined by ASCE 7-22 Eq. 26.10-1 (Kd not included), in psf."
             },
             "exposureCoefficient": {
               "type": "number",
-              "description": "Exposure coefficient (Kz) at mean roof height. Depends on exposure category (B/C/D) per ASCE 7-22 Table 26.8-1. Accounts for wind speed variation with height and terrain roughness."
+              "description": "Exposure coefficient (Kz) at mean roof height. Depends on exposure category (B/C/D) per ASCE 7-22 Table 26.10-1. Accounts for wind speed variation with height and terrain roughness."
             },
             "directionalityFactor": {
               "type": "number",
@@ -176,18 +194,26 @@
           "properties": {
             "positive": {
               "type": "number",
-              "description": "Zone 4 positive (inward) pressure in psf. Windward-side inward push. Design value for component."
+              "description": "Zone 4 positive (inward) pressure in psf, strength level (LRFD). Minimum 16 psf."
             },
             "negative": {
               "type": "number",
-              "description": "Zone 4 negative (outward suction) pressure in psf. Leeward-side/roof suction. Outward pull on component."
+              "description": "Zone 4 negative (outward suction) pressure in psf, strength level (LRFD), signed. Minimum magnitude 16 psf."
+            },
+            "asd": {
+              "type": "object",
+              "description": "The same pressures on an allowable-stress (ASD) basis: 0.6 × strength level. negative is signed.",
+              "properties": {
+                "positive": { "type": "number" },
+                "negative": { "type": "number" }
+              }
             },
             "loads": {
               "type": "object",
-              "description": "Actual wind forces in pounds-force (lbf) for the effective wind area.",
+              "description": "Actual wind forces in pounds-force (lbf): strength-level pressure × loadArea.",
               "properties": {
-                "positive": { "type": "number", "description": "Zone 4 positive load in lbf = positive pressure × effective area" },
-                "negative": { "type": "number", "description": "Zone 4 negative load in lbf = negative pressure × effective area" }
+                "positive": { "type": "number", "description": "Zone 4 positive load in lbf = positive pressure × loadArea" },
+                "negative": { "type": "number", "description": "Zone 4 negative load in lbf = negative pressure × loadArea" }
               }
             }
           }
@@ -198,11 +224,19 @@
           "properties": {
             "positive": {
               "type": "number",
-              "description": "Zone 5 positive (inward) pressure in psf at edges/corners."
+              "description": "Zone 5 positive (inward) pressure in psf at edges/corners, strength level (LRFD)."
             },
             "negative": {
               "type": "number",
-              "description": "Zone 5 negative (outward suction) pressure in psf. Usually the critical constraint for suction."
+              "description": "Zone 5 negative (outward suction) pressure in psf, strength level (LRFD), signed. Usually the critical constraint for suction."
+            },
+            "asd": {
+              "type": "object",
+              "description": "The same pressures on an allowable-stress (ASD) basis: 0.6 × strength level. negative is signed.",
+              "properties": {
+                "positive": { "type": "number" },
+                "negative": { "type": "number" }
+              }
             },
             "loads": {
               "type": "object",
@@ -215,7 +249,7 @@
           }
         },
         "criticalPressure": {
-          "description": "Critical design pressures (maximum across all zones). Products must meet or exceed these values.",
+          "description": "Critical design pressures at STRENGTH level (maximum across all zones). Compare a product rating with these values only if the rating is on a strength basis or its basis is not stated; compare a rating stated as an ASD design pressure with criticalPressureASD.",
           "type": "object",
           "properties": {
             "positive": {
@@ -227,6 +261,23 @@
               "description": "Maximum negative (suction/outward) pressure magnitude in psf. Product negative rating must be ≥ this value."
             }
           }
+        },
+        "criticalPressureASD": {
+          "description": "criticalPressure on an allowable-stress (ASD) basis: 0.6 × strength level. negative is a magnitude.",
+          "type": "object",
+          "properties": {
+            "positive": { "type": "number" },
+            "negative": { "type": "number" }
+          }
+        },
+        "pressureBasis": {
+          "type": "string",
+          "enum": ["strength"],
+          "description": "Basis of every pressure other than the explicit ASD fields."
+        },
+        "loadArea": {
+          "type": "number",
+          "description": "Area in sq ft used for loads: tributaryArea if given, otherwise effectiveWindArea."
         },
         "asce7Version": {
           "type": "string",
@@ -249,7 +300,7 @@
           "description": "Array of warning messages requiring attention (e.g., HVHZ approval, high wind speed verification, topographic analysis needed).",
           "examples": [
             "Building is in HVHZ - ensure products have NOA (Notice of Acceptance) approval",
-            "High wind speed (140 mph) - verify from current ASCE 7-22 Figure 26.5-1 and HVHZ map",
+            "High wind speed region (170 mph). Ensure all products are rated for hurricane-force winds.",
             "Risk category set to 3 - verify with local building department",
             "Topographic factor > 1.0 - ensure terrain analysis documentation is available"
           ]
@@ -260,14 +311,14 @@
 
   "glossary": {
     "ASCE 7-22": "Minimum Design Loads and Associated Criteria for Buildings and Other Structures. Current standard for wind pressure calculations in the U.S.",
-    "Vult": "Ultimate wind speed in mph. 700-year return period wind speed from ASCE 7-22 Figure 26.5-1 (standard areas) or HVHZ map.",
-    "Kz": "Velocity pressure exposure coefficient. Depends on exposure category (B/C/D) per ASCE 7-22 Table 26.8-1. Accounts for wind speed variation with height.",
+    "Vult": "Ultimate (basic) wind speed in mph for the building's Risk Category at the site, from FBC 2023 Figures 1609.3(1)-(4) or the ASCE 7 Hazard Tool; in Broward and Miami-Dade the value in FBC 2023 Section 1620.2.",
+    "Kz": "Velocity pressure exposure coefficient. Depends on exposure category (B/C/D) per ASCE 7-22 Table 26.10-1. Accounts for wind speed variation with height.",
     "Kzt": "Topographic factor per ASCE 7-22 Section 26.8. Accounts for wind speed-up over hills and ridges. Default 1.0 (flat terrain).",
     "Kd": "Wind directionality factor per ASCE 7-22 Table 26.6-1. Typically 0.85 for buildings.",
     "Ke": "Ground elevation factor per ASCE 7-22 Section 26.9. Accounts for elevation above sea level.",
-    "qh": "Velocity pressure at mean roof height in psf. Base pressure for all component calculations. Calculated as qh = 0.00256 × Kz × Kzt × Kd × Ke × V².",
+    "qh": "Velocity pressure at mean roof height in psf: qh = 0.00256 × Kz × Kzt × Ke × V² (ASCE 7-22 Eq. 26.10-1). Kd is applied in the pressure equation p = qh × Kd × (GCp – GCpi). The output field velocityPressure is qh × Kd.",
     "GCp": "External pressure coefficient (not directly output, but conceptual for roof/wall zones).",
-    "GCpi": "Internal pressure coefficient. Not explicitly calculated here; assumes openings controlled per code.",
+    "GCpi": "Internal pressure coefficient. ±0.18 (enclosed building) is used by /api/calculate.",
     "psf": "Pounds per square foot. Unit of pressure in wind calculations.",
     "lbf": "Pounds-force. Unit of load (total force = pressure × area).",
     "Zone 4": "Interior zone. Middle/interior portions of building facade away from edges and corners. Lower pressures than Zone 5.",
@@ -275,7 +326,7 @@
     "Zone end width (a)": "Distance from building edge/corner defining Zone 5 boundary. Per ASCE 7-22: a = min(0.1 × least horizontal dimension, 0.4 × mean roof height), not less than 4% of least dimension or 3 feet.",
     "Positive pressure": "Inward push on building surface. Typical on windward side of building. Tends to push components inward.",
     "Negative pressure": "Outward suction on building surface. Typical on leeward side and roof edges. Tends to pull components outward. Often the critical constraint.",
-    "HVHZ": "High-Velocity Hurricane Zone. Florida coastal areas with higher wind speeds and stricter building requirements per FBC 2023. Miami-Dade and Broward are entirely HVHZ.",
+    "HVHZ": "High-Velocity Hurricane Zone: Broward and Miami-Dade counties, each in its entirety, and nowhere else (FBC 2023, Building, Section 202). Wind speed per Section 1620.2, Exposure C unless D applies per Section 1620.3, and stricter product approval (NOA).",
     "NOA": "Notice of Acceptance. Florida product approval certification for HVHZ areas. Required for all windows, doors, and cladding in HVHZ.",
     "FBC 2023": "Florida Building Code 2023 edition. Based on ASCE 7-22 with Florida-specific amendments.",
     "Exposure Category B": "Urban and suburban areas, wooded areas. Most common for residential buildings in populated areas.",
@@ -287,9 +338,9 @@
     "Risk Category IV": "Critical for emergency response (fire stations, power plants, emergency operations centers).",
     "Effective wind area": "Product of tributary width and height for the component. For doors: door width × height. For windows: glass area. For panels: panel area.",
     "Critical Pressure": "Maximum positive and negative pressures across all zones. Product ratings must meet or exceed these values.",
-    "Mean roof height": "Height to eave (for sloped roofs) or average ridge height, measured from lowest grade point.",
+    "Mean roof height": "Average of the eave height and the highest roof point, measured from grade. The eave height may be used for roof angles of 10 degrees or less (ASCE 7-22 Section 26.2).",
     "C&C": "Components & Cladding. ASCE 7-22 Chapter 30 provisions for pressure on building components and cladding (windows, doors, panels, etc.) as opposed to overall building design.",
-    "Importance Factor (I)": "Factor based on risk category (ASCE 7-22 Table 1.5-1). Adjusts wind speed for building importance.",
+    "Importance Factor (I)": "Not used for wind in ASCE 7-22 or by this calculator. The Risk Category is accounted for by using that Risk Category's wind speed map (FBC 2023 Figures 1609.3(1)-(4)).",
     "Miami-Dade PAD": "Product Approval Directory. Miami-Dade County database of approved products with NOA certification.",
     "Broward Reciprocity": "Broward County accepts Miami-Dade PAD approvals and direct NOA certifications from manufacturers."
   },
@@ -299,27 +350,27 @@
       "step": 1,
       "name": "Identify County & HVHZ Status",
       "description": "Determine Florida county and whether location is in High-Velocity Hurricane Zone",
-      "action": "Ask user for county. Cross-reference with HVHZ status: Miami-Dade and Broward are entirely HVHZ; others may be partially HVHZ.",
+      "action": "Ask user for county. HVHZ status follows from the county alone: Broward and Miami-Dade are HVHZ in their entirety; no other Florida county is HVHZ, in whole or in part (FBC 2023, Building, Section 202).",
       "key_question": "Which Florida county is the building in?",
-      "why_it_matters": "HVHZ areas have higher wind speeds and require NOA product approvals. Non-HVHZ areas follow standard ASCE 7-22 Figure 26.5-1 wind speeds."
+      "why_it_matters": "In the HVHZ the wind speed and minimum exposure are fixed by FBC 2023 Sections 1620.2 and 1620.3 and NOA product approval is required. Everywhere else the wind speed is the site value for the Risk Category from FBC 2023 Figures 1609.3(1)-(4), and may be amended locally."
     },
     {
       "step": 2,
       "name": "Determine Ultimate Wind Speed (Vult)",
       "description": "Look up 700-year return period wind speed for the location and risk category",
-      "action": "Direct user to ASCE Hazard Tool (hazards.atcouncil.org) or county HVHZ map. For HVHZ: typically 140–150 mph. For non-HVHZ: 100–120 mph depending on region.",
+      "action": "Never suggest a typical value. HVHZ: use FBC 2023 Section 1620.2 (Miami-Dade 165/175/186/195 mph, Broward 156/170/180/185 mph for Risk Category I/II/III/IV). Elsewhere: have the user look up the address for the correct Risk Category in the ASCE 7 Hazard Tool (https://asce7hazardtool.online) or the county's FBC Figure 1609.3 map, and confirm local amendments with the building department. The ATC Hazards by Location site does not cover ASCE 7-22 and cannot be used for the 8th Edition (2023) FBC.",
       "key_question": "What is the ultimate wind speed for your location?",
-      "tool": "ASCE 7-22 Hazard Tool: https://hazards.atcouncil.org/",
+      "tool": "ASCE 7 Hazard Tool (select ASCE 7-22): https://asce7hazardtool.online",
       "why_it_matters": "Vult is the foundation of all pressure calculations. Must be correct per ASCE 7-22 Figure 26.5-1 for the specific location and risk category."
     },
     {
       "step": 3,
       "name": "Determine Exposure Category",
       "description": "Classify surrounding terrain as B (urban/suburban), C (open terrain), or D (coastal open water)",
-      "action": "Ask user to describe terrain within 0.5 miles upwind. B (most common for residential): urban/suburban/wooded. C: open with scattered obstructions. D: coastal/flat open water.",
+      "action": "Ask user to describe terrain within 0.5 miles upwind. B: urban/suburban/wooded, only if that roughness prevails upwind for the required distance. C: open with scattered obstructions. D: coastal/flat open water.",
       "key_question": "What is the terrain around the building (0.5 miles upwind)?",
-      "guidance": "When in doubt, default to Category B for residential areas (more conservative). Check Google Earth or land use maps.",
-      "why_it_matters": "Exposure category determines Kz (velocity pressure exposure coefficient) per ASCE 7-22 Table 26.8-1. Different categories result in significantly different pressures."
+      "guidance": "Do not default to B: B gives the LOWEST pressures of the three categories. Exposure C applies wherever B or D is not established (FBC 2023 Section 1609.4.3); when in doubt use C, or D on open shoreline. In Broward and Miami-Dade use C unless D applies (Section 1620.3). Check aerial imagery or land use maps.",
+      "why_it_matters": "Exposure category determines Kz (velocity pressure exposure coefficient) per ASCE 7-22 Table 26.10-1. Different categories result in significantly different pressures."
     },
     {
       "step": 4,
@@ -379,7 +430,7 @@
     "miami_dade": {
       "county": "Miami-Dade",
       "hvhz_status": "Entire county is HVHZ",
-      "wind_speed": "140+ mph ultimate (typically 140–150 mph depending on location)",
+      "wind_speed": "FBC 2023 Section 1620.2, whole county: Risk Category I 165 mph, II 175 mph, III 186 mph, IV 195 mph. Exposure C unless D applies (Section 1620.3).",
       "special_rules": [
         "All windows, doors, and cladding MUST have NOA (Notice of Acceptance) approval",
         "Products must be tested per ASTM E1233 or equivalent pressure test standard",
@@ -404,7 +455,7 @@
     "broward": {
       "county": "Broward",
       "hvhz_status": "Entire county is HVHZ",
-      "wind_speed": "140+ mph ultimate (typically 150 mph for coastal areas)",
+      "wind_speed": "FBC 2023 Section 1620.2, whole county: Risk Category I 156 mph, II 170 mph, III 180 mph, IV 185 mph. Exposure C unless D applies (Section 1620.3).",
       "special_rules": [
         "All components in HVHZ must have NOA approval",
         "Broward accepts Miami-Dade PAD approvals (reciprocal recognition)",
@@ -427,14 +478,14 @@
       "pe_requirement": "Similar to Miami-Dade; PE-signed documents often required for permits."
     },
     "other_florida_counties": {
-      "note": "Most other Florida counties are NOT entirely HVHZ, but some have HVHZ zones.",
-      "guidance": "Check county HVHZ boundary maps. Coastal areas often HVHZ; inland areas typically non-HVHZ.",
-      "wind_speed_range": "100–130 mph depending on county and proximity to coast",
+      "note": "No other Florida county is HVHZ, in whole or in part. The HVHZ is Broward and Miami-Dade only (FBC 2023, Building, Section 202).",
+      "guidance": "There are no HVHZ boundary maps. Outside the HVHZ, wind-borne debris region requirements and local amendments can still apply (for example Monroe County / the Florida Keys); confirm with the building department.",
+      "wind_speed_range": "Not a range to pick from: site-specific per FBC 2023 Figures 1609.3(1)-(4) for the Risk Category. Coastal and south Florida sites are far above 130 mph (ASCE 7-22 GIS service, Risk Category II, December 2026: about 141 mph in downtown Tampa, 169 mph in West Palm Beach, 176 mph in Key West).",
       "product_approval": "Check county building authority. Some accept ASTM E1233 testing; others have local approval requirements.",
       "examples": [
-        "Hillsborough (Tampa): Mostly non-HVHZ (inland); HVHZ near Tampa Bay",
-        "Orange (Orlando): Non-HVHZ (inland)",
-        "Palm Beach: Partially HVHZ (coastal); non-HVHZ inland"
+        "Hillsborough (Tampa): not HVHZ",
+        "Orange (Orlando): not HVHZ",
+        "Palm Beach: not HVHZ (no part of the county)"
       ]
     }
   },
@@ -494,7 +545,7 @@
         "Temporary structures",
         "Storage facilities with no regular occupancy"
       ],
-      "importance_factor": "Lower than Category II",
+      "importance_factor": "None for wind. Use the Risk Category I wind speed map, FBC 2023 Figure 1609.3(4).",
       "common_use": "Rare for residential; mostly agricultural"
     },
     "2": {
@@ -507,7 +558,7 @@
         "Retail/commercial buildings",
         "Most common buildings"
       ],
-      "importance_factor": "Standard; used as baseline",
+      "importance_factor": "None for wind. Use the Risk Category II wind speed map, FBC 2023 Figure 1609.3(1).",
       "common_use": "DEFAULT for residential properties, most commercial buildings"
     },
     "3": {
@@ -520,7 +571,7 @@
         "Assembly occupancies (theaters, stadiums)",
         "Emergency response facilities"
       ],
-      "importance_factor": "Higher than Category II",
+      "importance_factor": "None for wind. Use the Risk Category III wind speed map, FBC 2023 Figure 1609.3(2); it is higher than the Risk Category II value at the same site.",
       "common_use": "Educational, healthcare, emergency response"
     },
     "4": {
@@ -533,7 +584,7 @@
         "Water treatment and distribution centers",
         "Critical communications facilities"
       ],
-      "importance_factor": "Highest; strictest requirements",
+      "importance_factor": "None for wind. Use the Risk Category IV wind speed map, FBC 2023 Figure 1609.3(3); it is the highest of the four at the same site.",
       "common_use": "Critical infrastructure; rare"
     }
   },
@@ -541,132 +592,198 @@
   "example_calculations": [
     {
       "title": "Example 1: Miami-Dade Door Replacement (HVHZ)",
-      "scenario": "Homeowner in Miami-Dade replacing a 36×80 (20.5 sq ft) entry door. Single-story home, 20 ft high, 60×40 ft footprint.",
+      "scenario": "Homeowner in Miami-Dade replacing a 36×80 (20.5 sq ft) entry door. Single-story home, 20 ft high, 60×40 ft footprint. Wind speed 175 mph and Exposure C are fixed by FBC 2023 Sections 1620.2 and 1620.3 (Risk Category II).",
       "inputs": {
         "county": "Miami-Dade",
         "isHVHZ": true,
-        "ultimateWindSpeed": 140,
-        "exposureCategory": "B",
+        "ultimateWindSpeed": 175,
+        "exposureCategory": "C",
         "meanRoofHeight": 20,
         "buildingLength": 60,
         "buildingWidth": 40,
         "effectiveWindArea": 20.5,
-        "topographicFactor": 1.0,
+        "topographicFactor": 1,
         "riskCategory": 2,
         "address": "123 Coral Way, Miami, FL 33134"
       },
       "outputs": {
         "intermediate": {
-          "zoneEndWidth": 6.4,
-          "velocityPressure": 46.2,
-          "exposureCoefficient": 0.85,
+          "zoneEndWidth": 4,
+          "velocityPressure": 59.98,
+          "velocityPressureExcludingKd": 70.56,
+          "exposureCoefficient": 0.9,
           "directionalityFactor": 0.85,
-          "groundElevationFactor": 1.0
+          "groundElevationFactor": 1
         },
         "zone4": {
-          "positive": 24.8,
-          "negative": -38.1,
-          "loads": { "positive": 508, "negative": -781 }
+          "positive": 67.5,
+          "negative": -73.5,
+          "asd": {
+            "positive": 40.5,
+            "negative": -44.1
+          },
+          "loads": {
+            "positive": 1383.8,
+            "negative": -1506.8
+          }
         },
         "zone5": {
-          "positive": 27.6,
-          "negative": -44.8,
-          "loads": { "positive": 566, "negative": -918 }
+          "positive": 67.5,
+          "negative": -88.2,
+          "asd": {
+            "positive": 40.5,
+            "negative": -52.9
+          },
+          "loads": {
+            "positive": 1383.8,
+            "negative": -1808.1
+          }
         },
-        "criticalPressure": { "positive": 27.6, "negative": 44.8 }
+        "criticalPressure": {
+          "positive": 67.5,
+          "negative": 88.2
+        },
+        "criticalPressureASD": {
+          "positive": 40.5,
+          "negative": 52.9
+        }
       },
-      "interpretation": "Door must resist +27.6 psf inward push and 44.8 psf outward suction. Product must be rated at least +28 / –45 psf and have NOA approval.",
-      "product_example": "Product rated +55 / –80 psf with NOA approval → PASSES",
+      "interpretation": "At strength level the door must resist +67.5 psf inward push and 88.2 psf outward suction (Zone 5 governs). On an ASD basis (0.6 × strength level) that is +40.5 / –52.9 psf. Compare the product rating with the values on the same basis, and require NOA approval.",
+      "product_example": "Rating basis not stated, so compared at strength level: product rated +55 / –80 psf with NOA approval → FAILS (below +67.5 / –88.2 psf). A product rated +75 / –100 psf with NOA approval → PASSES. If the approval document states that +55 / –80 psf are ASD design pressures, compare with +40.5 / –52.9 psf instead → PASSES",
       "certification": "Generate letter for Miami-Dade Building Permit. Include NOA approval number and manufacturer documentation."
     },
     {
       "title": "Example 2: Tampa Window Replacement (Non-HVHZ)",
-      "scenario": "Contractor in Hillsborough County (Tampa, non-HVHZ) replacing a 4×6 window (24 sq ft). Two-story townhome, 25 ft mean roof height, 80×50 ft footprint.",
+      "scenario": "Contractor in Hillsborough County (Tampa, not HVHZ) replacing a 4×6 window (24 sq ft). Two-story townhome, 25 ft mean roof height, 80×50 ft footprint. The 142 mph wind speed is illustrative only: the ASCE 7-22 GIS service returned 141.3 mph (Risk Category II) for a downtown Tampa point in December 2026, rounded up. Every address must be looked up. Exposure C is used because Exposure B has not been established.",
       "inputs": {
         "county": "Hillsborough",
         "isHVHZ": false,
-        "ultimateWindSpeed": 115,
-        "exposureCategory": "B",
+        "ultimateWindSpeed": 142,
+        "exposureCategory": "C",
         "meanRoofHeight": 25,
         "buildingLength": 80,
         "buildingWidth": 50,
         "effectiveWindArea": 24,
-        "topographicFactor": 1.0,
+        "topographicFactor": 1,
         "riskCategory": 2,
         "address": "456 Oak Ave, Tampa, FL 33602"
       },
       "outputs": {
         "intermediate": {
-          "zoneEndWidth": 8,
-          "velocityPressure": 27.4,
-          "exposureCoefficient": 0.88,
+          "zoneEndWidth": 5,
+          "velocityPressure": 41.24,
+          "velocityPressureExcludingKd": 48.52,
+          "exposureCoefficient": 0.94,
           "directionalityFactor": 0.85,
-          "groundElevationFactor": 1.0
+          "groundElevationFactor": 1
         },
         "zone4": {
-          "positive": 14.2,
-          "negative": -21.9,
-          "loads": { "positive": 341, "negative": -526 }
+          "positive": 45.9,
+          "negative": -50.1,
+          "asd": {
+            "positive": 27.6,
+            "negative": -30.1
+          },
+          "loads": {
+            "positive": 1101.6,
+            "negative": -1202.4
+          }
         },
         "zone5": {
-          "positive": 15.8,
-          "negative": -25.6,
-          "loads": { "positive": 379, "negative": -614 }
+          "positive": 45.9,
+          "negative": -59.7,
+          "asd": {
+            "positive": 27.6,
+            "negative": -35.8
+          },
+          "loads": {
+            "positive": 1101.6,
+            "negative": -1432.8
+          }
         },
-        "criticalPressure": { "positive": 15.8, "negative": 25.6 }
+        "criticalPressure": {
+          "positive": 45.9,
+          "negative": 59.7
+        },
+        "criticalPressureASD": {
+          "positive": 27.6,
+          "negative": 35.8
+        }
       },
-      "interpretation": "Window must resist +15.8 psf and –25.6 psf. Lower pressures than Miami-Dade due to lower wind speed.",
-      "product_example": "Product rated +35 / –50 psf (standard Florida-approved product) → PASSES",
+      "interpretation": "At strength level the window must resist +45.9 psf and –59.7 psf (Zone 5 governs); on an ASD basis +27.6 / –35.8 psf. Lower than Miami-Dade because the site wind speed is lower, not because of a county default.",
+      "product_example": "Rating basis not stated, so compared at strength level: product rated +35 / –50 psf → FAILS (below +45.9 / –59.7 psf). A product rated +50 / –65 psf → PASSES. If the approval document states that +35 / –50 psf are ASD design pressures, compare with +27.6 / –35.8 psf instead → PASSES",
       "certification": "NOA not required (non-HVHZ). Standard Florida Product Approval sufficient. Submit to Hillsborough Building Permit."
     },
     {
-      "title": "Example 3: Broward High-Rise (HVHZ, Exposure D)",
-      "scenario": "Architect designing a coastal condo in Broward (HVHZ, exposure D due to ocean proximity). Individual window unit 4×6 ft (24 sq ft) at high-rise level.",
+      "title": "Example 3: Broward Coastal Mid-Rise (HVHZ, Exposure D)",
+      "scenario": "Architect designing a 4-story coastal condo in Broward (HVHZ, Exposure D due to open-water exposure), 45 ft mean roof height. Individual window unit 4×6 ft (24 sq ft). Wind speed 170 mph is fixed by FBC 2023 Section 1620.2 (Risk Category II).",
       "inputs": {
         "county": "Broward",
         "isHVHZ": true,
-        "ultimateWindSpeed": 150,
+        "ultimateWindSpeed": 170,
         "exposureCategory": "D",
-        "meanRoofHeight": 80,
+        "meanRoofHeight": 45,
         "buildingLength": 120,
         "buildingWidth": 60,
         "effectiveWindArea": 24,
-        "topographicFactor": 1.0,
+        "topographicFactor": 1,
         "riskCategory": 2,
         "address": "999 Ocean Blvd, Fort Lauderdale, FL 33316"
       },
       "outputs": {
         "intermediate": {
-          "zoneEndWidth": 12,
-          "velocityPressure": 72.8,
-          "exposureCoefficient": 1.05,
+          "zoneEndWidth": 6,
+          "velocityPressure": 78.29,
+          "velocityPressureExcludingKd": 92.11,
+          "exposureCoefficient": 1.245,
           "directionalityFactor": 0.85,
-          "groundElevationFactor": 1.0
+          "groundElevationFactor": 1
         },
         "zone4": {
-          "positive": 39.1,
-          "negative": -60.3,
-          "loads": { "positive": 938, "negative": -1447 }
+          "positive": 87.2,
+          "negative": -95,
+          "asd": {
+            "positive": 52.3,
+            "negative": -57
+          },
+          "loads": {
+            "positive": 2092.8,
+            "negative": -2280
+          }
         },
         "zone5": {
-          "positive": 43.7,
-          "negative": -67.5,
-          "loads": { "positive": 1049, "negative": -1620 }
+          "positive": 87.2,
+          "negative": -113.2,
+          "asd": {
+            "positive": 52.3,
+            "negative": -68
+          },
+          "loads": {
+            "positive": 2092.8,
+            "negative": -2716.8
+          }
         },
-        "criticalPressure": { "positive": 43.7, "negative": 67.5 }
+        "criticalPressure": {
+          "positive": 87.2,
+          "negative": 113.2
+        },
+        "criticalPressureASD": {
+          "positive": 52.3,
+          "negative": 68
+        }
       },
-      "interpretation": "Very high pressures due to exposure D (coastal) and height. Window must resist +43.7 / –67.5 psf.",
-      "product_example": "High-performance window rated +60 / –90 psf with NOA approval → PASSES",
-      "certification": "NOA approval required (HVHZ). High-rise also likely requires wind tunnel testing and PE-sealed design (beyond this calculator scope)."
+      "interpretation": "Very high pressures due to Exposure D (coastal) and height. At strength level the window must resist +87.2 / –113.2 psf (Zone 5 governs); on an ASD basis +52.3 / –68 psf.",
+      "product_example": "Rating basis not stated, so compared at strength level: window rated +60 / –90 psf with NOA approval → FAILS (below +87.2 / –113.2 psf). A window rated +95 / –125 psf with NOA approval → PASSES",
+      "certification": "NOA approval required (HVHZ). This calculator covers mean roof heights up to 60 ft (ASCE 7-22 Chapter 30 Part 1); taller buildings are outside its scope and need a PE-sealed design."
     }
   ],
-
   "product_comparison_guide": {
     "overview": "After obtaining calculated critical pressures, compare against product ratings to determine if product will pass design.",
-    "key_rule": "Product positive rating ≥ critical positive pressure AND product negative rating ≥ critical negative pressure",
+    "key_rule": "Product positive rating ≥ critical positive pressure AND product negative rating ≥ critical negative pressure, both on the same basis",
+    "rating_basis": "criticalPressure is at strength level (from the ultimate wind speed). criticalPressureASD is 0.6 × that. Ask which basis the approval document states. ASD design pressures compare with criticalPressureASD; strength-level ratings, and ratings with no stated basis, compare with criticalPressure.",
     "pressure_units": "All pressures in psf (pounds per square foot). Negative pressures (suction) are typically expressed as positive numbers (e.g., '–75 psf' = rated for 75 psf suction).",
     "example": {
-      "scenario": "Calculated critical pressure: +32 / –51 psf. Product rated: +55 / –80 psf.",
+      "scenario": "Calculated critical pressure (strength level): +32 / –51 psf. Product rated: +55 / –80 psf, basis not stated.",
       "check_positive": "Product +55 ≥ calculated +32? YES → positive pressure passes",
       "check_negative": "Product –80 ≥ calculated –51? YES → negative pressure passes (higher absolute value)",
       "result": "PRODUCT PASSES"
@@ -691,7 +808,7 @@
     {
       "pitfall": "Confusing ultimate wind speed (Vult) with mean wind speed",
       "explanation": "Vult is the 700-year return period (rare) wind speed. It is much higher than the average or 50-year return period wind speed.",
-      "fix": "Always use ASCE 7-22 Figure 26.5-1 or HVHZ map for Vult. Do NOT use weather station average or 50-year data.",
+      "fix": "Use the site value for the Risk Category from FBC 2023 Figures 1609.3(1)-(4) or the ASCE 7 Hazard Tool, or FBC 2023 Section 1620.2 in Broward and Miami-Dade. Do NOT use weather station averages, 50-year data, or a typical value.",
       "impact": "Using wrong wind speed completely invalidates calculations."
     },
     {
@@ -709,7 +826,7 @@
     {
       "pitfall": "Wrong exposure category selection",
       "explanation": "Choosing Exposure C or D when terrain is actually B makes calculations overly conservative and inflates required ratings.",
-      "fix": "Look at actual terrain within 0.5 miles upwind. Google Earth helpful. Default to B for residential areas in towns/suburbs.",
+      "fix": "Look at actual terrain within 0.5 miles upwind. Google Earth helpful. Do not default to B; Exposure C applies wherever B or D is not established (FBC 2023 Section 1609.4.3).",
       "impact": "Overdesigned requirements; may require unnecessarily expensive products."
     },
     {
@@ -726,9 +843,9 @@
     },
     {
       "pitfall": "Risk category confusion",
-      "explanation": "Most residential buildings = Category II (default). Choosing Category III or IV without justification inflates importance factor and wind speeds.",
+      "explanation": "Most residential buildings = Category II (default). Category III and IV use higher wind speed maps than Category II. The calculator does not look these up: a Category II wind speed entered with Category III or IV understates the loads.",
       "fix": "Default to Category II for residential. Verify Category III/IV with local building department if applicable.",
-      "impact": "Higher importance factor = higher calculated pressures = more expensive products."
+      "impact": "Wrong Risk Category or a wind speed read from the wrong Risk Category map = wrong pressures."
     },
     {
       "pitfall": "Neglecting intermediate values",
@@ -737,9 +854,9 @@
       "impact": "Cannot verify calculation accuracy or catch errors. Blind trust of final result."
     },
     {
-      "pitfall": "Assuming county location is sufficient for HVHZ determination",
-      "explanation": "Some counties (e.g., Hillsborough) have both HVHZ and non-HVHZ zones. Building location within county matters.",
-      "fix": "Check HVHZ boundary map for the specific county. Coastal and near-coast areas are HVHZ; inland typically non-HVHZ.",
+      "pitfall": "Treating the HVHZ as a coastal strip instead of two whole counties",
+      "explanation": "The HVHZ is defined by county: all of Broward and all of Miami-Dade, and no other county (FBC 2023, Building, Section 202). Hillsborough, Palm Beach, Collier, Lee and Monroe are not HVHZ anywhere.",
+      "fix": "Determine HVHZ from the county name only. For every other county determine the wind speed, exposure and wind-borne debris region for the site.",
       "impact": "May apply wrong product approval requirements (NOA vs. standard)."
     },
     {
@@ -770,18 +887,18 @@
         "description": "Florida adoption of IBC 2021 with ASCE 7-22 and state amendments. Governs all Florida construction including HVHZ requirements.",
         "cost": "Purchase required"
       },
-      "Florida_Administrative_Code_62-6": {
-        "title": "Florida Administrative Code 62-6.002: HVHZ Design and Construction",
-        "url": "https://www.floridadisaster.org/",
-        "description": "HVHZ-specific regulations for High-Velocity Hurricane Zones. Includes NOA approval requirements.",
-        "cost": "Free (public regulation)"
+      "Florida_Building_Code_2023_HVHZ": {
+        "title": "Florida Building Code, Building, 8th Edition (2023): Section 202 (HVHZ definition) and Section 1620 (HVHZ wind loads)",
+        "url": "https://codes.iccsafe.org/",
+        "description": "Section 202 defines the HVHZ as Broward and (Miami-)Dade counties. Section 1620.2 sets the wind speed by county and Risk Category; Section 1620.3 sets Exposure C unless D applies. Florida Administrative Code Chapter 62-6, cited here previously, is the onsite sewage rule and does not concern the HVHZ.",
+        "cost": "Free to read online"
       }
     },
     "tools_and_calculators": {
       "ASCE_Hazard_Tool": {
         "name": "ASCE 7 Hazard Tool",
-        "url": "https://hazards.atcouncil.org/",
-        "description": "Official ASCE wind speed lookup tool. Provides Figure 26.5-1 wind speeds for any U.S. location. Essential for finding Vult."
+        "url": "https://asce7hazardtool.online",
+        "description": "ASCE's wind speed lookup (ASCE Wind Design Geodatabase). Select ASCE 7-22 and the Risk Category. The ATC Hazards by Location site is a different tool, does not include ASCE 7-22, and cannot be used for the 8th Edition (2023) FBC."
       },
       "Miami_Dade_PAD": {
         "name": "Miami-Dade Product Approval Directory (PAD)",
@@ -808,7 +925,7 @@
       "Florida_DEM": {
         "name": "Florida Division of Emergency Management (FDEM)",
         "url": "https://www.floridadisaster.org/",
-        "description": "Manages HVHZ maps, wind hazard zones, and building code coordination for Florida."
+        "description": "State emergency management agency. It does not publish HVHZ maps or design wind speeds; those are in the Florida Building Code (Florida Building Commission, https://www.floridabuilding.org/)."
       }
     },
     "educational_resources": {
@@ -834,13 +951,13 @@
         "User: 'Yes, one story, about 20 feet to the roof.'",
         "Agent: 'Great. Is the door a standard size? (Most doors are 36\" wide × 80\" tall = ~20 sq ft.)'",
         "User: 'Yes, that's right.'",
-        "Agent: 'What is your ultimate wind speed? Miami-Dade is HVHZ, typically 140 mph. Let me check ASCE tool for your exact address...'",
-        "Agent: 'For a typical Miami neighborhood, the terrain is urban/suburban (Exposure B). The building is 60 ft × 40 ft. Your door must resist approximately +28 to +32 psf inward and 45–50 psf outward suction.'",
+        "Agent: 'Miami-Dade is in the HVHZ, so the wind speed is set by the Florida Building Code, not by a map lookup: 175 mph for a house (Risk Category II, FBC 2023 Section 1620.2), with Exposure C unless you are on open water (Section 1620.3).'",
+        "Agent: 'With 175 mph, Exposure C, a 20 ft roof height and a 60 ft × 40 ft building, the calculator gives +67.6 psf inward and 88.4 psf outward suction at strength level for a 20 sq ft door near a corner (Zone 5), or +40.6 / –53.1 psf on an ASD basis.'",
         "User: 'My product is rated +55 / –80 psf and has NOA approval. Is that good?'",
-        "Agent: 'Perfect! Your product PASSES. +55 > +32 and –80 > –50. Let me generate a certification letter for your permit.'"
+        "Agent: 'That depends on the basis of the rating, which the approval document states. At strength level it does NOT pass: +55 is below +67.6 and 80 is below 88.4. If the document says these are ASD design pressures, the requirement is +40.6 / –53.1 psf and it passes. What does the approval say?'"
       ],
       "key_points": [
-        "Assume Exposure B (urban/suburban) unless user indicates otherwise",
+        "In Broward and Miami-Dade use Exposure C unless D applies (FBC 2023 Section 1620.3); elsewhere never assume B",
         "Default mean roof height 20 ft for single-story homes",
         "Verify NOA approval for HVHZ (Miami-Dade) before finalizing",
         "Provide certification letter for building permit submittal"
@@ -853,8 +970,8 @@
         "Agent: 'I can help you batch-verify your projects. Let's organize by county and building type.'",
         "Contractor: 'We have 20 windows in Broward (HVHZ), 15 in Hillsborough (non-HVHZ).'",
         "Agent: 'For Broward, all windows MUST have NOA approval. For Hillsborough, standard Florida approval is fine. Let me calculate project by project.'",
-        "Agent: 'Broward Project A: 4×6 window, 25 ft roof height → requires +42 / –65 psf. Your selected product +60 / –90 psf? PASSES.'",
-        "Agent: 'Hillsborough Project B: Same window size, lower wind speed → requires +24 / –37 psf. Product +35 / –50 psf? PASSES.'",
+        "Agent: 'Broward Project A: 4×6 window, 25 ft roof height, 170 mph and Exposure C per FBC 2023 Section 1620 → requires +65.8 / –85.5 psf at strength level (Zone 5). Your selected product +60 / –90 psf, rating basis not stated? FAILS (+60 is below +65.8).'",
+        "Agent: 'Hillsborough Project B: same window, 25 ft roof height. I need the wind speed for that address and its exposure. For example, 142 mph and Exposure C gives +45.9 / –59.7 psf at strength level (Zone 5), so a +35 / –50 psf product FAILS.'",
         "Contractor: 'Can you give me a summary sheet?'",
         "Agent: 'Generating batch report with all calculations, product comparisons, and approval checklists.'"
       ],
@@ -871,10 +988,10 @@
       "conversation_flow": [
         "Agent: 'For a high-rise in Broward HVHZ, wind design is critical. Let me help you understand the pressure zones.'",
         "Architect: 'It's a 20-story building, 200 feet high, near the coast (Exposure D).'",
-        "Agent: 'Exposure D (coastal) means higher wind speeds throughout the building. At 200 feet, you'll see significant pressure variation with height.'",
-        "Agent: 'For a typical window unit at mean roof height (~200 ft), Broward HVHZ Exposure D, the critical pressure is approximately +55 to +75 psf inward, 80–100+ psf suction.'",
+        "Agent: 'A 200 ft building is outside this calculator: it covers mean roof heights up to 60 ft only (ASCE 7-22 Chapter 30 Part 1) and rejects taller inputs.'",
+        "Agent: 'I can give you the code inputs: in Broward the wind speed is 170 mph for Risk Category II (FBC 2023 Section 1620.2) and Exposure D applies on the open coast (Section 1620.3). I cannot give you cladding pressures for this height.'",
         "Architect: 'That's much higher than standard residential. What about lower floors?'",
-        "Agent: 'Lower floors have lower velocity pressure (wind speed increases with height). Ground floor might be +30 / –50 psf; top floors +70 / –110 psf. This calculator can compute each level.'",
+        "Agent: 'Pressures vary with height and zone, and for a building this tall they must be determined by a licensed engineer.'",
         "Architect: 'For a building this size, do you recommend wind tunnel testing?'",
         "Agent: 'Yes. ASCE 7-22 and FBC allow wind tunnel testing for alternative designs. The Platform provides baseline ASCE 7-22 values, but for complex/tall buildings, wind tunnel analysis is standard practice and often required.'"
       ],

@@ -58,10 +58,20 @@ export interface CalculatorInput {
   buildingWidth: number;
 
   /**
-   * Effective wind area in square feet.
-   * For doors/windows, this is the product width × height.
+   * Effective wind area in square feet. Used ONLY to select GCp
+   * (ASCE 7-22 Section 26.2 definition). For a single door or window this is
+   * normally width × height.
    */
   effectiveWindArea: number;
+
+  /**
+   * Tributary (loaded) area in square feet used to convert pressure to force.
+   * Optional; defaults to effectiveWindArea. Provide it whenever the two
+   * differ, e.g. the effective wind area was entered conservatively small, is
+   * one leaf/panel of a larger assembly, or was increased by the
+   * span × span/3 rule.
+   */
+  tributaryArea?: number;
 
   /**
    * Topographic factor per ASCE 7-22 Section 26.8.
@@ -76,19 +86,34 @@ export interface CalculatorInput {
   address?: string;
 }
 
-/** Wind pressure results for a single zone */
+/**
+ * Wind pressure results for a single zone.
+ *
+ * `positive` / `negative` are STRENGTH-LEVEL (LRFD) pressures from the
+ * ultimate wind speed, reported to 0.1 psf rounded away from zero, with the
+ * ASCE 7-22 Section 30.2.2 minimum (16 psf) applied. `negative` is signed.
+ */
 export interface ZonePressure {
-  /** Positive (inward) pressure in psf */
+  /** Positive (inward) pressure in psf, strength level */
   positive: number;
 
-  /** Negative (outward/suction) pressure in psf */
+  /** Negative (outward/suction) pressure in psf, strength level, SIGNED (≤ 0) */
   negative: number;
 
-  /** Wind loads in pounds-force for the given effective wind area */
+  /**
+   * The same pressures on an allowable-stress (ASD) basis: 0.6 × strength
+   * level, rounded away from zero. `negative` is signed.
+   */
+  asd: {
+    positive: number;
+    negative: number;
+  };
+
+  /** Wind loads in pounds-force: strength-level pressure × CalculatorOutput.loadArea */
   loads: {
     /** Positive load in lbf */
     positive: number;
-    /** Negative load in lbf */
+    /** Negative load in lbf (signed) */
     negative: number;
   };
 }
@@ -102,10 +127,17 @@ export interface IntermediateValues {
    */
   zoneEndWidth: number;
 
-  /** Velocity pressure at mean roof height (qh) in psf */
+  /**
+   * Velocity pressure at mean roof height MULTIPLIED BY Kd (qh × Kd) in psf,
+   * shown to 0.01 psf. ASCE 7-22 Eq. 26.10-1 defines qh without Kd; see
+   * velocityPressureExcludingKd for that quantity.
+   */
   velocityPressure: number;
 
-  /** Velocity pressure exposure coefficient at mean roof height */
+  /** qh exactly as defined by ASCE 7-22 Eq. 26.10-1 (Kd not included), psf, shown to 0.01 psf */
+  velocityPressureExcludingKd: number;
+
+  /** Velocity pressure exposure coefficient at mean roof height (interpolated, shown to 4 decimals) */
   exposureCoefficient: number;
 
   /** Wind directionality factor (Kd) */
@@ -122,8 +154,15 @@ export interface IntermediateValues {
  * critical pressures for product selection, and any warnings.
  */
 export interface CalculatorOutput {
-  /** Input snapshot (for record-keeping) */
+  /**
+   * Parameters actually USED in the calculation. Where FBC HVHZ provisions
+   * apply, ultimateWindSpeed, exposureCategory and isHVHZ are the adjusted
+   * values, not the request. See enteredInput for the request as received.
+   */
   input: CalculatorInput;
+
+  /** The request exactly as received, before any HVHZ adjustment or defaults */
+  enteredInput: CalculatorInput;
 
   /** Intermediate calculation values */
   intermediate: IntermediateValues;
@@ -139,11 +178,26 @@ export interface CalculatorOutput {
    * Products must meet or exceed these values.
    */
   criticalPressure: {
-    /** Maximum positive pressure (psf) across all zones */
+    /** Maximum positive pressure (psf, strength level) across all zones */
     positive: number;
-    /** Maximum negative (suction) pressure magnitude (psf) across all zones */
+    /**
+     * Maximum negative (suction) pressure across all zones as a MAGNITUDE
+     * (a positive number), unlike zone4.negative / zone5.negative which are signed.
+     */
     negative: number;
   };
+
+  /** criticalPressure on an ASD basis (0.6 × strength level). `negative` is a magnitude. */
+  criticalPressureASD: {
+    positive: number;
+    negative: number;
+  };
+
+  /** Basis of every pressure in this output other than the explicit ASD fields */
+  pressureBasis: 'strength';
+
+  /** Area in sq ft used for `loads` (tributaryArea if given, otherwise effectiveWindArea) */
+  loadArea: number;
 
   /** ASCE 7 version used */
   asce7Version: string;
@@ -172,8 +226,24 @@ export interface ProductRating {
   /** Rated positive (inward) pressure in psf */
   ratedPositive: number;
 
-  /** Rated negative (outward/suction) pressure in psf (enter as positive number) */
+  /**
+   * Rated negative (outward/suction) pressure in psf. Enter the magnitude as a
+   * positive number; a negative value (e.g. -65 as printed on an approval) is
+   * interpreted as its magnitude and reported in the warnings.
+   */
   ratedNegative: number;
+
+  /**
+   * Basis of the rated pressures.
+   *  - 'asd':      allowable-stress design pressures (the usual basis of Florida
+   *                Product Approval / NOA design pressure ratings). Compared with
+   *                0.6 × the strength-level demand.
+   *  - 'strength': ultimate / strength-level ratings. Compared with the
+   *                strength-level demand.
+   *  - omitted:    compared with the strength-level demand (conservative) and a
+   *                warning states the assumption.
+   */
+  ratingBasis?: 'asd' | 'strength';
 
   /** Whether product is NOA (Notice of Acceptance) approved for HVHZ */
   isHVHZApproved?: boolean;
@@ -182,10 +252,18 @@ export interface ProductRating {
 /** Product comparison result */
 export interface ProductComparison {
   product: ProductRating;
+  /**
+   * Required pressures on the basis used for the comparison (see `basis`),
+   * governing zone. `negative` is a magnitude.
+   */
   requiredPressure: {
     positive: number;
     negative: number;
   };
+  /** Basis on which rating and demand were compared */
+  basis: 'asd' | 'strength';
+  /** True when the product did not state a rating basis and 'strength' was assumed */
+  basisAssumed: boolean;
   zone4: {
     positivePass: boolean;
     negativePass: boolean;

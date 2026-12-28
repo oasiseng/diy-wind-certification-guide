@@ -26,8 +26,21 @@
     "region": "North Central"
   },
   {
-    "name": "Bradford",
+    "name": "Bay",
     "fipsCode": "12005",
+    "isHVHZ": false,
+    "hvhzMinimumWindSpeeds": null,
+    "minimumExposureCategory": null,
+    "acceptsDIYPackages": true,
+    "requiresEngineerStamp": false,
+    "buildingDeptPhone": "",
+    "buildingDeptUrl": "",
+    "notes": "",
+    "region": "Northwest"
+  },
+  {
+    "name": "Bradford",
+    "fipsCode": "12007",
     "isHVHZ": false,
     "hvhzMinimumWindSpeeds": null,
     "minimumExposureCategory": null,
@@ -40,7 +53,7 @@
   },
   {
     "name": "Brevard",
-    "fipsCode": "12007",
+    "fipsCode": "12009",
     "isHVHZ": false,
     "hvhzMinimumWindSpeeds": null,
     "minimumExposureCategory": null,
@@ -56,10 +69,10 @@
     "fipsCode": "12011",
     "isHVHZ": true,
     "hvhzMinimumWindSpeeds": {
-      "1": 165,
+      "1": 156,
       "2": 170,
       "3": 180,
-      "4": 190
+      "4": 185
     },
     "minimumExposureCategory": "C",
     "acceptsDIYPackages": false,
@@ -149,7 +162,7 @@
   },
   {
     "name": "DeSoto",
-    "fipsCode": "12025",
+    "fipsCode": "12027",
     "isHVHZ": false,
     "hvhzMinimumWindSpeeds": null,
     "minimumExposureCategory": null,
@@ -162,7 +175,7 @@
   },
   {
     "name": "Dixie",
-    "fipsCode": "12027",
+    "fipsCode": "12029",
     "isHVHZ": false,
     "hvhzMinimumWindSpeeds": null,
     "minimumExposureCategory": null,
@@ -542,9 +555,9 @@
     "fipsCode": "12086",
     "isHVHZ": true,
     "hvhzMinimumWindSpeeds": {
-      "1": 170,
+      "1": 165,
       "2": 175,
-      "3": 185,
+      "3": 186,
       "4": 195
     },
     "minimumExposureCategory": "C",
@@ -565,7 +578,7 @@
     "requiresEngineerStamp": false,
     "buildingDeptPhone": "",
     "buildingDeptUrl": "",
-    "notes": "Florida Keys region",
+    "notes": "Florida Keys. Not in the HVHZ (FBC 2023 Section 202: Broward and Miami-Dade only), so no Section 1620 value is applied by this tool. Monroe County permit conditions issued under the 2010 through 2020 Florida Building Codes cite 180 mph and Exposure D; confirm the current wind speed and exposure with the Monroe County Building Department before using any value.",
     "region": "Keys"
   },
   {

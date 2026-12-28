@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import { getCounty, getMinimumWindSpeed } from '@/lib/counties';
+import { validateWindStep, WIND_SPEED_SOURCES } from '@/lib/wind-inputs';
+import type { WindSpeedSource } from '@/lib/wind-inputs';
 import type { ExposureCategory } from '@oasis/asce7-calculator';
 
 interface WindSpeedStepProps {
@@ -40,19 +42,23 @@ export function WindSpeedStep({ formData, onDataChange, onNext, onBack }: WindSp
   const minExposureCategory = county?.minimumExposureCategory;
 
   const handleValidation = () => {
+    // Rules live in lib/wind-inputs.ts (pure, unit-tested): no default wind
+    // speed, a stated source outside the HVHZ, and a wind speed entered for
+    // the Risk Category that is currently selected.
+    const found = validateWindStep(
+      {
+        ultimateWindSpeed: formData.ultimateWindSpeed,
+        windSpeedRiskCategory: formData.windSpeedRiskCategory ?? null,
+        windSpeedSource: formData.windSpeedSource ?? '',
+        riskCategory: formData.riskCategory,
+        exposureCategory: formData.exposureCategory,
+      },
+      county ?? null
+    );
     const errors: Record<string, string> = {};
-
-    if (!formData.ultimateWindSpeed || formData.ultimateWindSpeed < 80) {
-      errors.windSpeed = 'Wind speed must be at least 80 mph';
-    }
-
-    if (minimumWindSpeed && formData.ultimateWindSpeed < minimumWindSpeed) {
-      errors.windSpeed = `HVHZ requires minimum ${minimumWindSpeed} mph for Risk Category ${formData.riskCategory}`;
-    }
-
-    if (minExposureCategory && formData.exposureCategory < minExposureCategory) {
-      errors.exposure = `HVHZ requires minimum Exposure Category ${minExposureCategory}`;
-    }
+    if (found.windSpeed) errors.windSpeed = found.windSpeed;
+    if (found.source) errors.source = found.source;
+    if (found.exposure) errors.exposure = found.exposure;
 
     setValidationErrors(errors);
     return Object.keys(errors).length === 0;
@@ -73,7 +79,7 @@ export function WindSpeedStep({ formData, onDataChange, onNext, onBack }: WindSp
             Ultimate Wind Speed (mph)
           </label>
           <a
-            href="https://www.asce.org/structural-engineering/"
+            href="https://asce7hazardtool.online"
             target="_blank"
             rel="noopener noreferrer"
             className="text-sm text-blue-600 hover:text-blue-800 underline"
@@ -83,24 +89,57 @@ export function WindSpeedStep({ formData, onDataChange, onNext, onBack }: WindSp
         </div>
         <input
           type="number"
-          value={formData.ultimateWindSpeed}
+          value={formData.ultimateWindSpeed ? formData.ultimateWindSpeed : ''}
           onChange={(e) => {
-            onDataChange({ ultimateWindSpeed: parseFloat(e.target.value) || 0 });
+            // Remember which Risk Category this number was entered for.
+            onDataChange({
+              ultimateWindSpeed: parseFloat(e.target.value) || 0,
+              windSpeedRiskCategory: formData.riskCategory,
+            });
             setValidationErrors((prev) => ({ ...prev, windSpeed: '' }));
           }}
-          min="80"
-          max="250"
+          min="85"
+          max="300"
           step="1"
           className={`w-full px-4 py-3 border-2 rounded-lg focus:outline-none transition-colors ${
             validationErrors.windSpeed
               ? 'border-red-500 focus:border-red-600'
               : 'border-gray-300 focus:border-blue-600'
           }`}
-          placeholder="Enter wind speed in mph"
+          placeholder="Required: look up this address (no default)"
         />
+        <p className="text-xs text-gray-600">
+          Look up the wind speed for this address and for the Risk Category selected below. A county-wide
+          or typical value is not a site value.
+        </p>
+        {!minimumWindSpeed && (
+          <div className="space-y-1">
+            <label className="block text-sm font-semibold text-gray-900">
+              Where did this wind speed come from?
+            </label>
+            <select
+              value={formData.windSpeedSource ?? ''}
+              onChange={(e) => {
+                onDataChange({ windSpeedSource: e.target.value as WindSpeedSource | '' });
+                setValidationErrors((prev) => ({ ...prev, source: '' }));
+              }}
+              className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-600 transition-colors"
+            >
+              <option value="">Select a source...</option>
+              {WIND_SPEED_SOURCES.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+            {validationErrors.source && (
+              <p className="text-sm text-red-600 font-medium">{validationErrors.source}</p>
+            )}
+          </div>
+        )}
         {minimumWindSpeed && (
           <div className="bg-blue-50 border border-blue-200 rounded p-3 text-sm text-blue-900">
-            HVHZ Minimum: {minimumWindSpeed} mph (Risk Category {formData.riskCategory})
+            HVHZ wind speed: {minimumWindSpeed} mph (Risk Category {formData.riskCategory}, FBC 2023 Section 1620.2)
           </div>
         )}
         {validationErrors.windSpeed && (
@@ -116,7 +155,11 @@ export function WindSpeedStep({ formData, onDataChange, onNext, onBack }: WindSp
         <select
           value={formData.riskCategory}
           onChange={(e) => {
+            // The wind speed is NOT carried over to the new Risk Category:
+            // windSpeedRiskCategory keeps the old value, so validation asks
+            // for the wind speed to be looked up again.
             onDataChange({ riskCategory: parseInt(e.target.value) as 1 | 2 | 3 | 4 });
+            setValidationErrors((prev) => ({ ...prev, windSpeed: '' }));
           }}
           className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-600 transition-colors"
         >
@@ -126,6 +169,16 @@ export function WindSpeedStep({ formData, onDataChange, onNext, onBack }: WindSp
           <option value="4">Category 4 - Emergency, essential services</option>
         </select>
         <p className="text-xs text-gray-600">Most residential buildings use Category 2</p>
+        {!minimumWindSpeed &&
+          formData.ultimateWindSpeed > 0 &&
+          formData.windSpeedRiskCategory != null &&
+          formData.windSpeedRiskCategory !== formData.riskCategory && (
+            <div className="bg-red-50 border border-red-300 rounded p-3 text-sm text-red-900">
+              The wind speed above was entered for Risk Category {formData.windSpeedRiskCategory}. Each Risk
+              Category has its own wind speed map. Look up Risk Category {formData.riskCategory} and re-enter
+              the wind speed.
+            </div>
+          )}
       </div>
 
       {/* Exposure Category */}

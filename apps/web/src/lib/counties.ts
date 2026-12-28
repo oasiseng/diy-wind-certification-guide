@@ -115,20 +115,27 @@ export function searchCounties(searchTerm: string): FloridaCounty[] {
 }
 
 /**
- * Get the minimum wind speed for a county at a specific exposure category
+ * Get the HVHZ wind speed for a county and Risk Category
+ * (FBC 2023, Building, Section 1620.2). Only Broward and Miami-Dade have one.
+ *
+ * The values in florida-counties.json mirror HVHZ_COUNTIES in
+ * @oasis/asce7-calculator, which is the calculation source of truth;
+ * packages/asce7-calculator/tests/review06-jurisdiction.test.ts fails if the
+ * two ever differ.
+ *
  * @param countyName - Name of the county
- * @param exposureCategory - Exposure category (1, 2, 3, or 4)
- * @returns Minimum wind speed or undefined if not applicable
+ * @param riskCategory - Risk Category 1-4 (number or numeric string)
+ * @returns HVHZ wind speed in mph, or undefined outside the HVHZ
  */
 export function getMinimumWindSpeed(
   countyName: string,
-  exposureCategory: string
+  riskCategory: string | number
 ): number | undefined {
   const county = getCounty(countyName);
   if (!county || !county.hvhzMinimumWindSpeeds) {
     return undefined;
   }
-  return county.hvhzMinimumWindSpeeds[exposureCategory];
+  return (county.hvhzMinimumWindSpeeds as Record<string, number>)[String(riskCategory)];
 }
 
 /**
